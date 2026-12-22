@@ -1,0 +1,476 @@
+#!/usr/bin/env node
+'use strict'
+// Multi-channel automated publisher for ForkLearn desktop releases & hot patches.
+// Syncs release/v<version>/ across all 3 domestic mirrors:
+//   1. Tencent Cloud CNB (free)       via `cnb` CLI
+//   2. Cloudflare R2     (free)       via `wrangler` CLI
+//   3. Huawei Cloud OBS  (voucher)    via `obsutil` CLI
+// Then automatically refreshes site/downloads.json & update.json and deploys them
+// to the official site server via scp.
+const {execFileSync}=require('node:child_process')
+const {existsSync,readFileSync,statSync,writeFileSync}=require('node:fs')
+const {homedir}=require('node:os')
+const {join}=require('node:path')
+
+const ROOT=join(__dirname,'..')
+const DEFAULT_ENV_FILE=join(homedir(),'.forklearn-release.env')
+
+function parseEnvFile(filePath){
+  const out={}
+  if(!filePath||!existsSync(filePath)) return out
+  for(const rawLine of readFileSync(filePath,'utf8').split(/\r?\n/)){
+    const line=rawLine.trim()
+    if(!line||line.startsWith('#')) continue
+    const eq=line.indexOf('=')
+    if(eq<=0) continue
+    const key=line.slice(0,eq).trim()
+    let val=line.slice(eq+1).trim()
+    if((val.startsWith('"')&&val.endsWith('"'))||(val.startsWith("'")&&val.endsWith("'"))) val=val.slice(1,-1)
+    if(key) out[key]=val
+  }
+  return out
+}
+
+function loadConfig(envFile=DEFAULT_ENV_FILE){
+  const fileVals=parseEnvFile(envFile)
+  const get=k=>String(process.env[k]??fileVals[k]??'').trim()
+  const obsBucket=get('OBS_BUCKET')
+  const obsEndpoint=get('OBS_ENDPOINT').replace(/^https?:\/\//i,'').replace(/\/+$/,'')
+  const obsPublicUrl=(get('OBS_PUBLIC_URL')||(obsBucket&&obsEndpoint?`https://${obsBucket}.${obsEndpoint}`:'')).replace(/\/+$/,'')
+  return {
+    envFile,
+    cnbRepo:get('CNB_REPO').replace(/^https?:\/\/cnb\.cool\//i,'').replace(/\.git$/i,'').replace(/^\/+|\/+$/g,''),
+    r2Bucket:get('R2_BUCKET'),
+    r2PublicUrl:get('R2_PUBLIC_URL').replace(/\/+$/,''),
+    obsBucket,
+    obsEndpoint,
+    obsPublicUrl,
+    obsAk:get('OBS_AK'),
+    obsSk:get('OBS_SK'),
+    panShareUrl:get('PAN_SHARE_URL'),
+    siteSshTarget:get('SITE_SSH_TARGET')||'Tencent:/var/www/forklearn'
+  }
+}
+
+function runCmd(bin,args,{stdio='pipe',env=process.env,allowFail=false}={}){
+  try{
+    const out=execFileSync(bin,args,{encoding:'utf8',stdio,env})
+    return {ok:true,stdout:typeof out==='string'?out:''}
+  }catch(err){
+    if(allowFail){
+      return {
+        ok:false,
+        stdout:String(err.stdout||''),
+        stderr:String(err.stderr||err.message||''),
+        status:err.status??1
+      }
+    }
+    const detail=String(err.stderr||err.stdout||err.message||'').trim()
+    throw new Error(`${bin} ${args.join(' ')} failed: ${detail}`)
+  }
+}
+
+function hasBin(bin){
+  return runCmd('which',[bin],{allowFail:true}).ok
+}
+
+function parseJsonFromOutput(text){
+  const s=String(text||'').trim()
+  if(!s) return null
+  try{return JSON.parse(s)}catch{}
+  const idx=s.search(/[\[{]/)
+  if(idx>=0){
+    try{return JSON.parse(s.slice(idx))}catch{}
+  }
+  return null
+}
+
+function contentTypeFor(name){
+  if(name.endsWith('.json')) return 'application/json; charset=utf-8'
+  if(name.endsWith('.txt')) return 'text/plain; charset=utf-8'
+  if(name.endsWith('.dmg')) return 'application/x-apple-diskimage'
+  if(name.endsWith('.exe')) return 'application/vnd.microsoft.portable-executable'
+  return 'application/octet-stream'
+}
+
+function cacheControlFor(name){
+  if(name==='update.json'||name==='ping.txt') return 'no-cache'
+  return 'public, max-age=31536000, immutable'
+}
+
+function collectReleaseArtifacts(releaseDir,version){
+  const macFile=`ForkLearn-${version}-mac-arm64.dmg`
+  const winFile=`ForkLearn-${version}-win-x64-setup.exe`
+  const patchFile=`ForkLearn-${version}-patch.flpatch`
+  const pingPath=join(releaseDir,'ping.txt')
+  if(!existsSync(pingPath)&&existsSync(releaseDir)) writeFileSync(pingPath,'ok\n')
+  const names=[macFile,winFile,patchFile,'update.json','ping.txt']
+  const items=[]
+  for(const name of names){
+    const abs=join(releaseDir,name)
+    if(existsSync(abs)){
+      const st=statSync(abs)
+      items.push({name,abs,size:st.size})
+    }
+  }
+  return {macFile,winFile,patchFile,items}
+}
+
+function formatSizeMb(bytes){
+  return `约 ${Math.round(bytes/(1024*1024))} MB`
+}
+
+function buildUpdatedDownloadsJson(current,{version,releaseDate,artifacts,mirrorUrls,panShareUrl}){
+  const next=JSON.parse(JSON.stringify(current))
+  next.version=version
+  next.releaseDate=releaseDate||new Date().toISOString().slice(0,10)
+  const macItem=artifacts.items.find(i=>i.name===artifacts.macFile)
+  const winItem=artifacts.items.find(i=>i.name===artifacts.winFile)
+  if(next.files?.macArm64){
+    next.files.macArm64.file=artifacts.macFile
+    if(macItem) next.files.macArm64.size=formatSizeMb(macItem.size)
+  }
+  if(next.files?.winSetup){
+    next.files.winSetup.file=artifacts.winFile
+    if(winItem) next.files.winSetup.size=formatSizeMb(winItem.size)
+  }
+
+  const cn=next.channels?.find(c=>c.id==='cn')
+  if(cn){
+    const byId=new Map((cn.mirrors||[]).map(m=>[m.id,m]))
+    const specs=[
+      {id:'cnb',name:'腾讯云 CNB',free:true,info:mirrorUrls.cnb},
+      {id:'r2',name:'Cloudflare R2',free:true,info:mirrorUrls.r2},
+      {id:'obs',name:'华为云 OBS',free:false,info:mirrorUrls.obs}
+    ]
+    cn.mirrors=specs.map(sp=>{
+      const prev=byId.get(sp.id)||{id:sp.id,name:sp.name,free:sp.free,probeUrl:'',baseUrl:'',ready:false}
+      if(sp.info?.baseUrl){
+        return {
+          id:sp.id,
+          name:sp.name,
+          free:sp.free,
+          probeUrl:sp.info.probeUrl||`${sp.info.baseUrl}/ping.txt`,
+          baseUrl:sp.info.baseUrl,
+          ready:true
+        }
+      }
+      return {...prev,id:sp.id,name:sp.name,free:sp.free}
+    })
+    cn.ready=cn.mirrors.some(m=>m.ready&&m.baseUrl)
+  }
+
+  const gh=next.channels?.find(c=>c.id==='github')
+  if(gh){
+    gh.baseUrl=`https://github.com/${next.githubRepo||'Ytha2005/forklearn'}/releases/download/v${version}`
+  }
+
+  const pan=next.channels?.find(c=>c.id==='pan')
+  if(pan&&panShareUrl){
+    pan.shareUrl=panShareUrl
+    pan.ready=true
+  }
+  return next
+}
+
+function buildUpdatedManifest(currentManifest,{version,patchFile,mirrorUrls,githubRepo='Ytha2005/forklearn'}){
+  const next=JSON.parse(JSON.stringify(currentManifest))
+  const urls=[]
+  for(const key of ['cnb','r2','obs']){
+    const base=mirrorUrls[key]?.baseUrl
+    if(base) urls.push(`${base.replace(/\/+$/,'')}/${patchFile}`)
+  }
+  urls.push(`https://github.com/${githubRepo}/releases/download/v${version}/${patchFile}`)
+  if(next.patch) next.patch.urls=[...new Set(urls)]
+  return next
+}
+
+function checkMirrorStatus(cfg){
+  const checks=[]
+  // 1. CNB
+  const hasCnb=hasBin('cnb')
+  let cnbAuthed=Boolean(process.env.CNB_TOKEN)
+  if(hasCnb&&!cnbAuthed){
+    const st=runCmd('cnb',['status'],{allowFail:true})
+    cnbAuthed=st.ok&&!/未登录|expired|过期/i.test(st.stdout+st.stderr)
+  }
+  checks.push({
+    id:'cnb',name:'腾讯云 CNB (免费)',cli:'cnb',installed:hasCnb,
+    authed:cnbAuthed,configured:Boolean(cfg.cnbRepo),
+    hint:!cnbAuthed?'执行 cnb login 完成浏览器授权':(!cfg.cnbRepo?'在 ~/.forklearn-release.env 填写 CNB_REPO=组织/仓库':'就绪')
+  })
+
+  // 2. Cloudflare R2
+  const hasWrangler=hasBin('wrangler')
+  const hasRclone=hasBin('rclone')
+  let r2Authed=Boolean(process.env.CLOUDFLARE_API_TOKEN)
+  if(hasWrangler&&!r2Authed){
+    const st=runCmd('wrangler',['whoami'],{allowFail:true,env:{...process.env,WRANGLER_HIDE_BANNER:'true'}})
+    r2Authed=st.ok&&/logged in|associated with/i.test(st.stdout+st.stderr)&&!/not authenticated/i.test(st.stdout+st.stderr)
+  }
+  checks.push({
+    id:'r2',name:'Cloudflare R2 (免费)',cli:`wrangler${hasRclone?' + rclone':''}`,installed:hasWrangler,
+    authed:r2Authed,configured:Boolean(cfg.r2Bucket&&cfg.r2PublicUrl),
+    hint:!r2Authed?'执行 wrangler login 完成浏览器授权':(!cfg.r2Bucket||!cfg.r2PublicUrl?'在 ~/.forklearn-release.env 填写 R2_BUCKET 与 R2_PUBLIC_URL':'就绪')
+  })
+
+  // 3. Huawei Cloud OBS
+  const hasObs=hasBin('obsutil')
+  let obsAuthed=Boolean(cfg.obsAk&&cfg.obsSk)
+  const obsCfgPath=join(homedir(),'.obsutilconfig')
+  if(!obsAuthed&&existsSync(obsCfgPath)){
+    const txt=readFileSync(obsCfgPath,'utf8')
+    const ak=/^ak=(.+)$/m.exec(txt)?.[1]?.trim()||''
+    obsAuthed=Boolean(ak&&ak!=='*** Provide your Access Key ***')
+  }
+  checks.push({
+    id:'obs',name:'华为云 OBS (代金券)',cli:'obsutil',installed:hasObs,
+    authed:obsAuthed,configured:Boolean(cfg.obsBucket&&cfg.obsEndpoint),
+    hint:!obsAuthed?'执行 obsutil config -i=<AK> -k=<SK> -e=<Endpoint>':(!cfg.obsBucket||!cfg.obsEndpoint?'在 ~/.forklearn-release.env 填写 OBS_BUCKET 与 OBS_ENDPOINT':'就绪')
+  })
+
+  // 4. Backup Netdisk
+  checks.push({
+    id:'pan',name:'备用网盘 (一次性)',cli:'无需 CLI',installed:true,
+    authed:true,configured:Boolean(cfg.panShareUrl),
+    hint:cfg.panShareUrl?'就绪':'可选：在 ~/.forklearn-release.env 填入固定分享链接 PAN_SHARE_URL'
+  })
+
+  return checks
+}
+
+function uploadToCnb(cfg,version,items,{dryRun=false}={}){
+  const tag='v'+version
+  const baseUrl=`https://cnb.cool/${cfg.cnbRepo}/-/releases/download/${tag}`
+  console.log(`\n[CNB] 目标仓库: ${cfg.cnbRepo}  Tag: ${tag}`)
+  if(dryRun){
+    for(const it of items) console.log(`  [dry-run] upload ${it.name} (${formatSizeMb(it.size)}) -> ${baseUrl}/${it.name}`)
+    return {baseUrl,probeUrl:`${baseUrl}/ping.txt`}
+  }
+  let rel=null
+  const got=runCmd('cnb',['releases','get-release-by-tag','--repo',cfg.cnbRepo,'--tag',tag],{allowFail:true})
+  if(got.ok) rel=parseJsonFromOutput(got.stdout)
+  if(!rel?.id){
+    const created=runCmd('cnb',[
+      'releases','post-release',
+      '--repo',cfg.cnbRepo,
+      '--tag-name',tag,
+      '--name',`ForkLearn ${tag}`,
+      '--make-latest','true'
+    ])
+    rel=parseJsonFromOutput(created.stdout)
+  }
+  if(!rel?.id) throw new Error('CNB Release 创建/查询未返回 release id，请确认仓库存在且已推送对应 tag')
+
+  for(const it of items){
+    console.log(`  [CNB] 上传 ${it.name} (${(it.size/1024/1024).toFixed(2)} MB)...`)
+    const upMetaRes=runCmd('cnb',[
+      'releases','post-release-asset-upload-url',
+      '--repo',cfg.cnbRepo,
+      '--release-id',String(rel.id),
+      '--asset-name',it.name,
+      '--size',String(it.size),
+      '--overwrite'
+    ])
+    const upMeta=parseJsonFromOutput(upMetaRes.stdout)
+    const uploadUrl=upMeta?.upload_url||upMeta?.uploadUrl
+    if(!uploadUrl) throw new Error(`CNB 未返回 ${it.name} 的 upload_url`)
+
+    if(upMeta?.form&&typeof upMeta.form==='object'){
+      const curlArgs=['-fsSL','--retry','3','-X','POST',uploadUrl]
+      for(const [k,v] of Object.entries(upMeta.form)) curlArgs.push('-F',`${k}=${v}`)
+      curlArgs.push('-F',`file=@${it.abs}`)
+      runCmd('curl',curlArgs,{stdio:'inherit'})
+    }else{
+      runCmd('curl',['-fsSL','--retry','3','-X','PUT','-H',`Content-Type: ${contentTypeFor(it.name)}`,'--upload-file',it.abs,uploadUrl],{stdio:'inherit'})
+    }
+
+    const verifyUrl=upMeta?.verify_url||upMeta?.verifyUrl||''
+    if(verifyUrl){
+      const u=new URL(verifyUrl,'https://api.cnb.cool')
+      const token=u.searchParams.get('token')||u.searchParams.get('upload_token')||upMeta?.upload_token||''
+      const assetPath=u.searchParams.get('asset_path')||upMeta?.asset_path||''
+      if(token&&assetPath){
+        runCmd('cnb',[
+          'releases','post-release-asset-upload-confirmation',
+          '--repo',cfg.cnbRepo,
+          '--release-id',String(rel.id),
+          '--upload-token',token,
+          '--asset-path',assetPath,
+          '--ttl','0'
+        ])
+      }
+    }
+  }
+  return {baseUrl,probeUrl:`${baseUrl}/ping.txt`}
+}
+
+function uploadToR2(cfg,version,items,{dryRun=false}={}){
+  const prefix='v'+version
+  const baseUrl=`${cfg.r2PublicUrl}/${prefix}`
+  const env={...process.env,WRANGLER_HIDE_BANNER:'true'}
+  console.log(`\n[R2] 目标桶: ${cfg.r2Bucket}  公网地址: ${baseUrl}`)
+  const putOne=(key,filePath,name)=>{
+    if(dryRun){
+      console.log(`  [dry-run] wrangler r2 object put ${cfg.r2Bucket}/${key} --file ${filePath} --remote`)
+      return
+    }
+    console.log(`  [R2] 上传 ${key}...`)
+    runCmd('wrangler',[
+      'r2','object','put',`${cfg.r2Bucket}/${key}`,
+      '--file',filePath,
+      '--remote',
+      '--content-type',contentTypeFor(name),
+      '--cache-control',cacheControlFor(name)
+    ],{stdio:'inherit',env})
+  }
+  for(const it of items){
+    putOne(`${prefix}/${it.name}`,it.abs,it.name)
+    if(it.name==='ping.txt'||it.name==='update.json') putOne(it.name,it.abs,it.name)
+  }
+  return {baseUrl,probeUrl:`${cfg.r2PublicUrl}/ping.txt`}
+}
+
+function uploadToObs(cfg,version,items,{dryRun=false}={}){
+  const prefix='v'+version
+  const baseUrl=`${cfg.obsPublicUrl}/${prefix}`
+  console.log(`\n[OBS] 目标桶: obs://${cfg.obsBucket}/${prefix}  公网地址: ${baseUrl}`)
+  const extraAuth=[]
+  if(cfg.obsAk&&cfg.obsSk&&cfg.obsEndpoint) extraAuth.push(`-i=${cfg.obsAk}`,`-k=${cfg.obsSk}`,`-e=${cfg.obsEndpoint}`)
+  const cpOne=(filePath,destKey)=>{
+    const dest=`obs://${cfg.obsBucket}/${destKey}`
+    if(dryRun){
+      console.log(`  [dry-run] obsutil cp ${filePath} ${dest} -f -acl=public-read`)
+      return
+    }
+    console.log(`  [OBS] 上传 ${destKey}...`)
+    runCmd('obsutil',['cp',filePath,dest,'-f','-acl=public-read',...extraAuth],{stdio:'inherit'})
+  }
+  for(const it of items){
+    cpOne(it.abs,`${prefix}/${it.name}`)
+    if(it.name==='ping.txt'||it.name==='update.json') cpOne(it.abs,it.name)
+  }
+  return {baseUrl,probeUrl:`${cfg.obsPublicUrl}/ping.txt`}
+}
+
+function main(){
+  const args=process.argv.slice(2)
+  const argVal=flag=>{const i=args.indexOf(flag);return i>=0&&args[i+1]?args[i+1]:''}
+  const dryRun=args.includes('--dry-run')
+  const checkOnly=args.includes('--check')
+  const onlyRaw=argVal('--only')
+  const onlySet=onlyRaw?new Set(onlyRaw.split(',').map(s=>s.trim().toLowerCase()).filter(Boolean)):null
+  const envFile=argVal('--env')||DEFAULT_ENV_FILE
+  const pkg=JSON.parse(readFileSync(join(ROOT,'package.json'),'utf8'))
+  const version=argVal('--version')||pkg.version||'1.0.0'
+  const releaseDir=argVal('--dir')||join(ROOT,'release','v'+version)
+
+  const cfg=loadConfig(envFile)
+  const statusList=checkMirrorStatus(cfg)
+
+  if(checkOnly){
+    console.log(`ForkLearn 多渠道发布环境自检（配置文件: ${envFile}）\n`)
+    for(const s of statusList){
+      const icon=s.installed&&s.authed&&s.configured?'✅':'⚠️'
+      console.log(`${icon} ${s.name.padEnd(20)} CLI=${s.installed?s.cli:'未安装'} | 登录=${s.authed?'已就绪':'未登录'} | 配置=${s.configured?'已填写':'未填写'} -> ${s.hint}`)
+    }
+    const readyCount=statusList.filter(s=>s.id!=='pan'&&s.installed&&s.authed&&s.configured).length
+    console.log(`\n国内镜像已就绪: ${readyCount} / 3（GitHub Releases 已由 GitHub Actions 自动托管）`)
+    return
+  }
+
+  if(!existsSync(releaseDir)){
+    throw new Error(`未找到构建产物目录: ${releaseDir}（请先完成打包与 npm run build:patch）`)
+  }
+  const artifacts=collectReleaseArtifacts(releaseDir,version)
+  if(!artifacts.items.length) throw new Error(`目录为空: ${releaseDir}`)
+
+  const want=id=>!onlySet||onlySet.has(id)
+  const mirrorUrls={}
+  const byId=new Map(statusList.map(s=>[s.id,s]))
+
+  // Pre-compute URLs for all configured & authorized mirrors so update.json contains all mirrors BEFORE upload!
+  if(want('cnb')&&byId.get('cnb').configured&&(dryRun||byId.get('cnb').authed)){
+    mirrorUrls.cnb={
+      baseUrl:`https://cnb.cool/${cfg.cnbRepo}/-/releases/download/v${version}`,
+      probeUrl:`https://cnb.cool/${cfg.cnbRepo}/-/releases/download/v${version}/ping.txt`
+    }
+  }
+  if(want('r2')&&byId.get('r2').configured&&(dryRun||byId.get('r2').authed)){
+    mirrorUrls.r2={baseUrl:`${cfg.r2PublicUrl}/v${version}`,probeUrl:`${cfg.r2PublicUrl}/ping.txt`}
+  }
+  if(want('obs')&&byId.get('obs').configured&&(dryRun||byId.get('obs').authed)){
+    mirrorUrls.obs={baseUrl:`${cfg.obsPublicUrl}/v${version}`,probeUrl:`${cfg.obsPublicUrl}/ping.txt`}
+  }
+
+  // Refresh update.json with all ready mirror patch URLs before uploading!
+  const updateJsonPath=join(releaseDir,'update.json')
+  if(existsSync(updateJsonPath)){
+    const curManifest=JSON.parse(readFileSync(updateJsonPath,'utf8'))
+    const nextManifest=buildUpdatedManifest(curManifest,{version,patchFile:artifacts.patchFile,mirrorUrls})
+    if(!dryRun) writeFileSync(updateJsonPath,JSON.stringify(nextManifest,null,2)+'\n')
+    else console.log('\n[dry-run] update.json patch.urls =',JSON.stringify(nextManifest.patch?.urls))
+  }
+
+  const uploadedUrls={}
+  if(mirrorUrls.cnb){
+    uploadedUrls.cnb=uploadToCnb(cfg,version,artifacts.items,{dryRun})
+  }else if(want('cnb')){
+    console.log(`\n[CNB] 跳过（${byId.get('cnb').hint}）`)
+  }
+
+  if(mirrorUrls.r2){
+    uploadedUrls.r2=uploadToR2(cfg,version,artifacts.items,{dryRun})
+  }else if(want('r2')){
+    console.log(`\n[R2] 跳过（${byId.get('r2').hint}）`)
+  }
+
+  if(mirrorUrls.obs){
+    uploadedUrls.obs=uploadToObs(cfg,version,artifacts.items,{dryRun})
+  }else if(want('obs')){
+    console.log(`\n[OBS] 跳过（${byId.get('obs').hint}）`)
+  }
+
+  // Update site/downloads.json & sync to official site server
+  const dlJsonPath=join(ROOT,'site','downloads.json')
+  const curDl=JSON.parse(readFileSync(dlJsonPath,'utf8'))
+  const nextDl=buildUpdatedDownloadsJson(curDl,{
+    version,
+    artifacts,
+    mirrorUrls:uploadedUrls,
+    panShareUrl:cfg.panShareUrl
+  })
+  if(!dryRun){
+    writeFileSync(dlJsonPath,JSON.stringify(nextDl,null,2)+'\n')
+    console.log(`\n[Site] 已更新本地 ${dlJsonPath}`)
+  }else{
+    console.log('\n[dry-run] 生成的 site/downloads.json 预览:\n'+JSON.stringify(nextDl,null,2))
+  }
+
+  if(want('site')&&cfg.siteSshTarget){
+    if(dryRun){
+      console.log(`\n[dry-run] scp site/downloads.json & update.json -> ${cfg.siteSshTarget}/`)
+    }else{
+      console.log(`\n[Site] 同步 downloads.json 与 update.json 到 ${cfg.siteSshTarget}/ ...`)
+      const toCopy=[dlJsonPath]
+      if(existsSync(updateJsonPath)) toCopy.push(updateJsonPath)
+      runCmd('scp',[...toCopy,`${cfg.siteSshTarget.replace(/\/+$/,'')}/`],{stdio:'inherit'})
+      console.log('[Site] 官网下载配置与热更新清单已上线！')
+    }
+  }
+}
+
+if(require.main===module){
+  try{main()}catch(err){
+    console.error('\n发布失败:',err.message||err)
+    process.exit(1)
+  }
+}
+
+module.exports={
+  parseEnvFile,
+  loadConfig,
+  buildUpdatedDownloadsJson,
+  buildUpdatedManifest,
+  checkMirrorStatus
+}

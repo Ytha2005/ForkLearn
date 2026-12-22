@@ -30,8 +30,16 @@
       "ready": false,
       "mirrors": [
         {
-          "id": "cnfree",
-          "name": "国内免费节点",
+          "id": "cnb",
+          "name": "腾讯云 CNB",
+          "free": true,
+          "probeUrl": "",
+          "baseUrl": "",
+          "ready": false
+        },
+        {
+          "id": "r2",
+          "name": "Cloudflare R2",
           "free": true,
           "probeUrl": "",
           "baseUrl": "",

@@ -300,3 +300,46 @@ test('热更新下载拦截 HTTPS -> HTTP 降级重定向，允许安全的 HTTP
     rmSync(tmp,{recursive:true,force:true})
   }
 })
+
+test('publish-mirrors 三国内镜像（CNB + R2 + OBS）正确生成 downloads.json 与多镜像 update.json',()=>{
+  const {buildUpdatedDownloadsJson,buildUpdatedManifest}=require('../scripts/publish-mirrors')
+  const curDl=JSON.parse(readFileSync(join(__dirname,'..','site','downloads.json'),'utf8'))
+  const mirrorUrls={
+    cnb:{baseUrl:'https://cnb.cool/yth/forklearn/-/releases/download/v1.0.0',probeUrl:'https://cnb.cool/yth/forklearn/-/releases/download/v1.0.0/ping.txt'},
+    r2:{baseUrl:'https://dl.forklearn.ythqwq.xyz/v1.0.0',probeUrl:'https://dl.forklearn.ythqwq.xyz/ping.txt'},
+    obs:{baseUrl:'https://forklearn-dl.obs.cn-north-4.myhuaweicloud.com/v1.0.0',probeUrl:'https://forklearn-dl.obs.cn-north-4.myhuaweicloud.com/ping.txt'}
+  }
+  const artifacts={
+    macFile:'ForkLearn-1.0.0-mac-arm64.dmg',
+    winFile:'ForkLearn-1.0.0-win-x64-setup.exe',
+    patchFile:'ForkLearn-1.0.0-patch.flpatch',
+    items:[
+      {name:'ForkLearn-1.0.0-mac-arm64.dmg',size:208047595},
+      {name:'ForkLearn-1.0.0-win-x64-setup.exe',size:197366056}
+    ]
+  }
+  const nextDl=buildUpdatedDownloadsJson(curDl,{
+    version:'1.0.0',releaseDate:'2026-12-22',artifacts,mirrorUrls,
+    panShareUrl:'https://www.123pan.com/s/demo'
+  })
+  const cn=nextDl.channels.find(c=>c.id==='cn')
+  assert.equal(cn.ready,true)
+  assert.deepEqual(cn.mirrors.map(m=>[m.id,m.free,m.ready]),[
+    ['cnb',true,true],
+    ['r2',true,true],
+    ['obs',false,true]
+  ])
+  const pan=nextDl.channels.find(c=>c.id==='pan')
+  assert.equal(pan.ready,true)
+  assert.equal(pan.shareUrl,'https://www.123pan.com/s/demo')
+
+  const nextMan=buildUpdatedManifest(
+    {version:'1.0.0',patch:{file:'ForkLearn-1.0.0-patch.flpatch',urls:[]}},
+    {version:'1.0.0',patchFile:'ForkLearn-1.0.0-patch.flpatch',mirrorUrls}
+  )
+  assert.equal(nextMan.patch.urls.length,4)
+  assert.ok(nextMan.patch.urls[0].startsWith('https://cnb.cool/'))
+  assert.ok(nextMan.patch.urls[1].startsWith('https://dl.forklearn.ythqwq.xyz/'))
+  assert.ok(nextMan.patch.urls[2].startsWith('https://forklearn-dl.obs.'))
+  assert.ok(nextMan.patch.urls[3].startsWith('https://github.com/'))
+})

@@ -8,3 +8,6 @@ release/
 *.blockmap
 *.flpatch
 site/*.zip
+.env
+.env.*
+!.env.release.example
