@@ -52,7 +52,7 @@
       "name": "GitHub Releases",
       "baseUrl": "https://github.com/Ytha2005/forklearn/releases/download/v1.0.0",
       "releasePage": "https://github.com/Ytha2005/forklearn/releases/latest",
-      "ready": false
+      "ready": true
     },
     {
       "id": "pan",

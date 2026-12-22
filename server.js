@@ -206,7 +206,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(),{approvalTi
       res.writeHead(200,{'Content-Type':types[req.url]+'; charset=utf-8'})
       return res.end(body)
     }
-    if(req.method==='GET' && /^\/demo\/[\w.-]+\.(?:pdf|js)$/.test(req.url)){
+    if(req.method==='GET' && !req.url.includes('..') && /^\/demo\/[\w.-]+\.(?:pdf|js)$/.test(req.url)){
       try{
         const rel=req.url.slice(1)
         const localFile=join(__dirname,'web',rel)
@@ -217,7 +217,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(),{approvalTi
         return res.end(body)
       }catch{return json(404,{})}
     }
-    if(req.method==='GET' && /^\/pdf\/(?:build\/pdf(?:\.worker\.min)?\.mjs|cmaps\/[\w.-]+\.bcmap|standard_fonts\/[\w.-]+\.(?:pfb|ttf)|wasm\/[\w.-]+\.(?:wasm|m?js))$/.test(req.url)){
+    if(req.method==='GET' && !req.url.includes('..') && /^\/pdf\/(?:build\/pdf(?:\.worker\.min)?\.mjs|cmaps\/[\w.-]+\.bcmap|standard_fonts\/[\w.-]+\.(?:pfb|ttf)|wasm\/[\w.-]+\.(?:wasm|m?js))$/.test(req.url)){
       try{
         const body=readFileSync(join(baseRoot,'node_modules/pdfjs-dist',req.url.slice(5)))
         const ct=req.url.endsWith('.wasm')?'application/wasm':/\.m?js$/.test(req.url)?'text/javascript':'application/octet-stream'
@@ -225,7 +225,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(),{approvalTi
         return res.end(body)
       }catch{return json(404,{})}
     }
-    if(req.method==='GET' && /^\/katex\/(?:katex\.min\.css|fonts\/KaTeX_[\w-]+\.woff2)$/.test(req.url)){
+    if(req.method==='GET' && !req.url.includes('..') && /^\/katex\/(?:katex\.min\.css|fonts\/KaTeX_[\w-]+\.woff2)$/.test(req.url)){
       try{
         const body=readFileSync(join(baseRoot,'node_modules/katex/dist',req.url.slice(7)))
         const ct=req.url.endsWith('.css')?'text/css; charset=utf-8':'font/woff2'

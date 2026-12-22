@@ -242,3 +242,61 @@ test('server.js /api/update/* 接口闭环：status -> check -> apply 触发安�
     rmSync(tmp,{recursive:true,force:true})
   }
 })
+
+test('热更新下载拦截 HTTPS -> HTTP 降级重定向，允许安全的 HTTPS -> HTTPS 重定向',async()=>{
+  const tmp=mkdtempSync(join(tmpdir(),'fl-patch-redir-'))
+  const updatesDir=join(tmp,'updates')
+  const p109=packHotPatch({version:'1.0.9',minShellVersion:'1.0.0',files:makeSampleFiles('1.0.9')})
+  try{
+    // 1. HTTPS -> HTTP downgrade must be rejected
+    const downgradeFetch=async(url)=>{
+      if(String(url).startsWith('https://mirror.example/update.json')){
+        return {ok:false,status:302,headers:new Headers({location:'http://evil.example/update.json'})}
+      }
+      throw Error('should never follow http downgrade')
+    }
+    await assert.rejects(
+      ()=>checkForHotUpdate({
+        currentVersion:'1.0.0',shellVersion:'1.0.0',updatesDir,
+        manifestUrls:['https://mirror.example/update.json'],
+        fetchImpl:downgradeFetch,allowLocalHttp:false
+      }),
+      /降级|不安全/
+    )
+
+    // 2. HTTPS -> HTTPS redirect (e.g. GitHub Releases -> CDN) succeeds cleanly
+    const safeRedirectFetch=async(url)=>{
+      const s=String(url)
+      if(s.startsWith('https://github.example/update.json')){
+        return {ok:false,status:302,headers:new Headers({location:'https://cdn.example/update.json'})}
+      }
+      if(s.startsWith('https://cdn.example/update.json')){
+        return {ok:true,status:200,headers:new Headers(),json:async()=>({
+          version:'1.0.9',minShellVersion:'1.0.0',
+          patch:{size:p109.size,sha256:p109.sha256,urls:['https://github.example/p109.flpatch']}
+        })}
+      }
+      if(s==='https://github.example/p109.flpatch'){
+        return {ok:false,status:302,headers:new Headers({location:'https://objects.example/p109.flpatch'})}
+      }
+      if(s==='https://objects.example/p109.flpatch'){
+        return {ok:true,status:200,headers:new Headers(),arrayBuffer:async()=>p109.buffer.buffer.slice(p109.buffer.byteOffset,p109.buffer.byteOffset+p109.buffer.byteLength)}
+      }
+      return {ok:false,status:404,headers:new Headers()}
+    }
+    const chk=await checkForHotUpdate({
+      currentVersion:'1.0.0',shellVersion:'1.0.0',updatesDir,
+      manifestUrls:['https://github.example/update.json'],
+      fetchImpl:safeRedirectFetch,allowLocalHttp:false
+    })
+    assert.equal(chk.available,true)
+    assert.equal(chk.mode,'hot')
+    const inst=await downloadAndInstallHotUpdate({
+      checkResult:chk,updatesDir,shellVersion:'1.0.0',
+      fetchImpl:safeRedirectFetch,allowLocalHttp:false
+    })
+    assert.equal(inst.version,'1.0.9')
+  }finally{
+    rmSync(tmp,{recursive:true,force:true})
+  }
+})

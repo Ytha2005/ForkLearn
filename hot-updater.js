@@ -308,10 +308,28 @@ function pruneOldUpdates(updatesDir,st=readUpdateState(updatesDir)){
   }
 }
 
-async function fetchWithTimeout(fetchImpl,url,timeoutMs=15000){
+const MAX_REDIRECTS=5
+
+async function fetchWithTimeout(fetchImpl,url,timeoutMs=15000,{allowLocalHttp=false}={}){
   const ctrl=new AbortController()
   const t=setTimeout(()=>ctrl.abort(),timeoutMs)
-  try{return await fetchImpl(url,{cache:'no-store',signal:ctrl.signal})}
+  try{
+    let cur=url
+    for(let hop=0;hop<=MAX_REDIRECTS;hop++){
+      if(!isSafeRemoteUrl(cur,{allowLocalHttp})) throw Error('拒绝不安全的下载地址: '+cur)
+      const res=await fetchImpl(cur,{cache:'no-store',redirect:'manual',signal:ctrl.signal})
+      if(res.status>=300&&res.status<400){
+        const loc=res.headers?.get?.('location')
+        if(!loc) return res
+        const next=new URL(loc,cur).toString()
+        if(!isSafeRemoteUrl(next,{allowLocalHttp})) throw Error('拒绝降级或不安全的重定向目标')
+        cur=next
+        continue
+      }
+      return res
+    }
+    throw Error('重定向次数过多')
+  }
   finally{clearTimeout(t)}
 }
 
@@ -321,7 +339,7 @@ async function fetchManifest({manifestUrls=DEFAULT_MANIFEST_URLS,fetchImpl=fetch
   for(const u of urls){
     try{
       const sep=u.includes('?')?'&':'?'
-      const res=await fetchWithTimeout(fetchImpl,u+sep+'_t='+Date.now(),timeoutMs)
+      const res=await fetchWithTimeout(fetchImpl,u+sep+'_t='+Date.now(),timeoutMs,{allowLocalHttp})
       if(!res.ok){lastErr=`HTTP ${res.status}`;continue}
       const data=await res.json()
       if(data&&parseSemver(data.version)) return {manifest:data,sourceUrl:u}
@@ -385,7 +403,7 @@ async function downloadAndInstallHotUpdate({checkResult,updatesDir,shellVersion,
   let gzBuf=null, lastErr='下载失败', usedUrl=''
   for(const u of safeUrls){
     try{
-      const res=await fetchWithTimeout(fetchImpl,u,timeoutMs)
+      const res=await fetchWithTimeout(fetchImpl,u,timeoutMs,{allowLocalHttp})
       if(!res.ok){lastErr=`HTTP ${res.status}`;continue}
       const ab=await res.arrayBuffer()
       const buf=Buffer.from(ab)

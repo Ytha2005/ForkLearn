@@ -37,6 +37,19 @@ async function renderOfficeToPdfInElectron({BrowserWindow,session,jobUrl,inPath,
     throw err
   }
   const ses=session.fromPartition('office-render-hidden')
+  if(!ses.__flHardened&&ses.webRequest?.onBeforeRequest) {
+    ses.__flHardened=true
+    ses.webRequest.onBeforeRequest((details,callback)=>{
+      try {
+        const u=new URL(details.url)
+        const ok=u.protocol==='file:'||u.protocol==='data:'||u.protocol==='blob:'
+          ||(u.protocol==='http:'&&(u.hostname==='127.0.0.1'||u.hostname==='localhost'))
+        callback({cancel:!ok})
+      } catch {
+        callback({cancel:true})
+      }
+    })
+  }
   const win=new BrowserWindow({
     width:1100,
     height:900,
@@ -50,6 +63,7 @@ async function renderOfficeToPdfInElectron({BrowserWindow,session,jobUrl,inPath,
       sandbox:true
     }
   })
+  win.webContents.setWindowOpenHandler(()=>({action:'deny'}))
 
   let tempDir=''
   try {
@@ -61,8 +75,9 @@ async function renderOfficeToPdfInElectron({BrowserWindow,session,jobUrl,inPath,
       const htmlPath=join(tempDir,'doc.html')
       await textutilToHtml(inPath,htmlPath,Math.min(30000,remaining()))
       let html=fs.readFileSync(htmlPath,'utf8')
+      const docCsp='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src file: data: blob:; font-src file: data:;">'
       const printStyle='<style>@page{size:A4;margin:16mm 14mm}body{font-family:-apple-system,"PingFang SC","Songti SC",serif!important;font-size:12pt;line-height:1.65;color:#111;max-width:100%}table{border-collapse:collapse;max-width:100%;word-break:break-word}td,th{border:1px solid #999;padding:4px 6px}img{max-width:100%;height:auto}</style>'
-      html=html.includes('</head>')?html.replace('</head>',printStyle+'</head>'):(printStyle+html)
+      html=html.includes('</head>')?html.replace('</head>',docCsp+printStyle+'</head>'):(docCsp+printStyle+html)
       fs.writeFileSync(htmlPath,html,'utf8')
       await win.loadFile(htmlPath)
       const pdfBuf=await win.webContents.printToPDF({
