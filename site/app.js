@@ -379,7 +379,8 @@
   function isChannelReady(ch) {
     if (!ch) return false;
     if (ch.id === 'cn') return getReadyCnMirrors().length > 0 || Boolean(ch.ready && (ch.baseUrl || ch.shareUrl));
-    return Boolean(ch.ready && (ch.baseUrl || ch.shareUrl || ch.releasePage));
+    const hasShareUrls = Boolean(ch.shareUrls && Object.values(ch.shareUrls).some(Boolean));
+    return Boolean(ch.ready && (ch.baseUrl || ch.shareUrl || hasShareUrls || ch.releasePage));
   }
 
   function resolveUrl(channelId, fileKey) {
@@ -391,6 +392,7 @@
       const picked = readyMirrors.find(m => m.id === activeCnMirrorId) || readyMirrors[0];
       if (picked) {
         if (picked.baseUrl && f?.file) return picked.baseUrl.replace(/\/+$/, '') + '/' + encodeURIComponent(f.file);
+        if (picked.shareUrls?.[fileKey]) return picked.shareUrls[fileKey];
         if (picked.shareUrl) return picked.shareUrl;
       }
       if (ch.ready && ch.baseUrl && f?.file) return ch.baseUrl.replace(/\/+$/, '') + '/' + encodeURIComponent(f.file);
@@ -398,6 +400,7 @@
     }
     if (!ch.ready) return '';
     if (ch.baseUrl && f?.file) return ch.baseUrl.replace(/\/+$/, '') + '/' + encodeURIComponent(f.file);
+    if (ch.shareUrls?.[fileKey]) return ch.shareUrls[fileKey];
     if (ch.shareUrl) return ch.shareUrl;
     if (ch.releasePage) return ch.releasePage;
     return '';

@@ -65,8 +65,11 @@
     {
       "id": "pan",
       "name": "备用网盘",
-      "shareUrl": "",
-      "ready": false
+      "shareUrls": {
+        "macArm64": "https://pan.quark.cn/s/4f156f174a7e",
+        "winSetup": "https://pan.quark.cn/s/2c54c028e411"
+      },
+      "ready": true
     }
   ]
 }

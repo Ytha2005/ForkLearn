@@ -334,6 +334,14 @@ test('publish-mirrors 三国内镜像（CNB + R2 + OBS）正确生成 downloads.
   const pan=nextDl.channels.find(c=>c.id==='pan')
   assert.equal(pan.ready,true)
   assert.equal(pan.shareUrl,'https://www.123pan.com/s/demo')
+  const nextDlSplit=buildUpdatedDownloadsJson(curDl,{
+    version:'1.0.0',releaseDate:'2026-12-22',artifacts,mirrorUrls,
+    panMacUrl:'https://pan.quark.cn/s/mac',panWinUrl:'https://pan.quark.cn/s/win'
+  })
+  assert.deepEqual(nextDlSplit.channels.find(c=>c.id==='pan').shareUrls,{
+    macArm64:'https://pan.quark.cn/s/mac',
+    winSetup:'https://pan.quark.cn/s/win'
+  })
 
   const nextMan=buildUpdatedManifest(
     {version:'1.0.0',patch:{file:'ForkLearn-1.0.0-patch.flpatch',urls:[]}},

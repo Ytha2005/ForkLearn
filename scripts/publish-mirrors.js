@@ -48,6 +48,8 @@ function loadConfig(envFile=DEFAULT_ENV_FILE){
     obsAk:get('OBS_AK'),
     obsSk:get('OBS_SK'),
     panShareUrl:get('PAN_SHARE_URL'),
+    panMacUrl:get('PAN_MAC_URL'),
+    panWinUrl:get('PAN_WIN_URL'),
     siteSshTarget:get('SITE_SSH_TARGET')||'Tencent:/var/www/forklearn'
   }
 }
@@ -119,7 +121,7 @@ function formatSizeMb(bytes){
   return `约 ${Math.round(bytes/(1024*1024))} MB`
 }
 
-function buildUpdatedDownloadsJson(current,{version,releaseDate,artifacts,mirrorUrls,panShareUrl}){
+function buildUpdatedDownloadsJson(current,{version,releaseDate,artifacts,mirrorUrls,panShareUrl,panMacUrl,panWinUrl}){
   const next=JSON.parse(JSON.stringify(current))
   next.version=version
   next.releaseDate=releaseDate||new Date().toISOString().slice(0,10)
@@ -165,9 +167,19 @@ function buildUpdatedDownloadsJson(current,{version,releaseDate,artifacts,mirror
   }
 
   const pan=next.channels?.find(c=>c.id==='pan')
-  if(pan&&panShareUrl){
-    pan.shareUrl=panShareUrl
-    pan.ready=true
+  if(pan){
+    if(panMacUrl||panWinUrl){
+      pan.shareUrls={
+        ...(pan.shareUrls||{}),
+        ...(panMacUrl?{macArm64:panMacUrl}:{}),
+        ...(panWinUrl?{winSetup:panWinUrl}:{})
+      }
+      delete pan.shareUrl
+      pan.ready=true
+    }else if(panShareUrl){
+      pan.shareUrl=panShareUrl
+      pan.ready=true
+    }
   }
   return next
 }
@@ -229,10 +241,11 @@ function checkMirrorStatus(cfg){
   })
 
   // 4. Backup Netdisk
+  const panConfigured=Boolean(cfg.panShareUrl||(cfg.panMacUrl&&cfg.panWinUrl))
   checks.push({
     id:'pan',name:'备用网盘 (一次性)',cli:'无需 CLI',installed:true,
-    authed:true,configured:Boolean(cfg.panShareUrl),
-    hint:cfg.panShareUrl?'就绪':'可选：在 ~/.forklearn-release.env 填入固定分享链接 PAN_SHARE_URL'
+    authed:true,configured:panConfigured,
+    hint:panConfigured?'就绪':'可选：在 ~/.forklearn-release.env 填入 PAN_SHARE_URL 或 PAN_MAC_URL / PAN_WIN_URL'
   })
 
   return checks
@@ -492,7 +505,9 @@ function main(){
     version,
     artifacts,
     mirrorUrls:uploadedUrls,
-    panShareUrl:cfg.panShareUrl
+    panShareUrl:cfg.panShareUrl,
+    panMacUrl:cfg.panMacUrl,
+    panWinUrl:cfg.panWinUrl
   })
   if(!dryRun){
     writeFileSync(dlJsonPath,JSON.stringify(nextDl,null,2)+'\n')
