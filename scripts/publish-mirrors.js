@@ -89,7 +89,6 @@ function contentTypeFor(name){
   if(name.endsWith('.json')) return 'application/json; charset=utf-8'
   if(name.endsWith('.txt')) return 'text/plain; charset=utf-8'
   if(name.endsWith('.dmg')) return 'application/x-apple-diskimage'
-  if(name.endsWith('.exe')) return 'application/vnd.microsoft.portable-executable'
   return 'application/octet-stream'
 }
 
@@ -330,17 +329,35 @@ function uploadToCnb(cfg,version,items,{dryRun=false}={}){
   return {baseUrl,probeUrl:`${baseUrl}/ping.txt`}
 }
 
+function remoteHeadSize(url){
+  const res=runCmd('curl',['-sIL','--max-time','8',url],{allowFail:true})
+  if(!res.ok) return -1
+  const blocks=res.stdout.trim().split(/\r?\n\r?\n/)
+  const last=blocks[blocks.length-1]||''
+  if(!/^HTTP\/[\d.]+\s+200\b/m.test(last)) return -1
+  const m=/^content-length:\s*(\d+)/im.exec(last)
+  return m?Number(m[1]):-1
+}
+
 function uploadToR2(cfg,version,items,{dryRun=false}={}){
   const prefix='v'+version
   const baseUrl=`${cfg.r2PublicUrl}/${prefix}`
   const env={...process.env,WRANGLER_HIDE_BANNER:'true'}
+  if(!process.env.R2_USE_PROXY){
+    for(const k of ['http_proxy','https_proxy','HTTP_PROXY','HTTPS_PROXY','all_proxy','ALL_PROXY']) delete env[k]
+  }
   console.log(`\n[R2] 目标桶: ${cfg.r2Bucket}  公网地址: ${baseUrl}`)
   const putOne=(key,filePath,name)=>{
+    const actualSize=statSync(filePath).size
     if(dryRun){
       console.log(`  [dry-run] wrangler r2 object put ${cfg.r2Bucket}/${key} --file ${filePath} --remote`)
       return
     }
-    console.log(`  [R2] 上传 ${key}...`)
+    if(name!=='update.json'&&name!=='ping.txt'&&remoteHeadSize(`${cfg.r2PublicUrl}/${key}`)===actualSize){
+      console.log(`  [R2] 跳过已存在且体积一致的 ${key} (${(actualSize/1024/1024).toFixed(2)} MB)`)
+      return
+    }
+    console.log(`  [R2] 上传 ${key} (${(actualSize/1024/1024).toFixed(2)} MB)...`)
     runCmd('wrangler',[
       'r2','object','put',`${cfg.r2Bucket}/${key}`,
       '--file',filePath,
@@ -428,11 +445,22 @@ function main(){
     mirrorUrls.obs={baseUrl:`${cfg.obsPublicUrl}/v${version}`,probeUrl:`${cfg.obsPublicUrl}/ping.txt`}
   }
 
+  // Merge already-ready mirrors from current site/downloads.json so --only <mirror> never drops earlier mirrors from update.json
+  const dlJsonPath=join(ROOT,'site','downloads.json')
+  const curDl=JSON.parse(readFileSync(dlJsonPath,'utf8'))
+  const existingReadyUrls={}
+  for(const m of curDl.channels?.find(c=>c.id==='cn')?.mirrors||[]){
+    if(m?.ready&&m.baseUrl&&['cnb','r2','obs'].includes(m.id)){
+      existingReadyUrls[m.id]={baseUrl:m.baseUrl,probeUrl:m.probeUrl||`${m.baseUrl}/ping.txt`}
+    }
+  }
+  const combinedMirrorUrls={...existingReadyUrls,...mirrorUrls}
+
   // Refresh update.json with all ready mirror patch URLs before uploading!
   const updateJsonPath=join(releaseDir,'update.json')
   if(existsSync(updateJsonPath)){
     const curManifest=JSON.parse(readFileSync(updateJsonPath,'utf8'))
-    const nextManifest=buildUpdatedManifest(curManifest,{version,patchFile:artifacts.patchFile,mirrorUrls})
+    const nextManifest=buildUpdatedManifest(curManifest,{version,patchFile:artifacts.patchFile,mirrorUrls:combinedMirrorUrls})
     if(!dryRun){
       writeFileSync(updateJsonPath,JSON.stringify(nextManifest,null,2)+'\n')
       const upItem=artifacts.items.find(i=>i.name==='update.json')
@@ -460,8 +488,6 @@ function main(){
   }
 
   // Update site/downloads.json & sync to official site server
-  const dlJsonPath=join(ROOT,'site','downloads.json')
-  const curDl=JSON.parse(readFileSync(dlJsonPath,'utf8'))
   const nextDl=buildUpdatedDownloadsJson(curDl,{
     version,
     artifacts,

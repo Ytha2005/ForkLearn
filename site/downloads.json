@@ -41,9 +41,9 @@
           "id": "r2",
           "name": "Cloudflare R2",
           "free": true,
-          "probeUrl": "",
-          "baseUrl": "",
-          "ready": false
+          "probeUrl": "https://pub-0bcec5e9a5f14388942210b643be958d.r2.dev/ping.txt",
+          "baseUrl": "https://pub-0bcec5e9a5f14388942210b643be958d.r2.dev/v1.0.0",
+          "ready": true
         },
         {
           "id": "obs",
