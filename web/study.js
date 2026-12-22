@@ -2438,7 +2438,9 @@ const Study=(()=>{
     const aiRef=choice([['','不限定参考，按课程主题搜集整理'],...s.docs.map(d=>[d.id,'结合已有资料：'+d.name])],'')
 
     const syncFooter=()=>{
+      const foot=$('dialog footer')
       const ok=$('#ok')
+      if(foot)foot.hidden=tab==='file'
       if(!ok)return
       ok.hidden=tab==='file'
       ok.textContent='开始 AI 搜集'

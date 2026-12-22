@@ -99,13 +99,13 @@ function cacheControlFor(name){
   return 'public, max-age=31536000, immutable'
 }
 
-function collectReleaseArtifacts(releaseDir,version){
+function collectReleaseArtifacts(releaseDir,version,{patchOnly=false}={}){
   const macFile=`ForkLearn-${version}-mac-arm64.dmg`
   const winFile=`ForkLearn-${version}-win-x64-setup.exe`
   const patchFile=`ForkLearn-${version}-patch.flpatch`
   const pingPath=join(releaseDir,'ping.txt')
   if(!existsSync(pingPath)&&existsSync(releaseDir)) writeFileSync(pingPath,'ok\n')
-  const names=[macFile,winFile,patchFile,'update.json','ping.txt']
+  const names=patchOnly?[patchFile,'update.json','ping.txt']:[macFile,winFile,patchFile,'update.json','ping.txt']
   const items=[]
   for(const name of names){
     const abs=join(releaseDir,name)
@@ -184,14 +184,16 @@ function buildUpdatedDownloadsJson(current,{version,releaseDate,artifacts,mirror
   return next
 }
 
-function buildUpdatedManifest(currentManifest,{version,patchFile,mirrorUrls,githubRepo='Ytha2005/ForkLearn'}){
+function buildUpdatedManifest(currentManifest,{version,patchFile,mirrorUrls,githubRepo='Ytha2005/ForkLearn',includeGithub=true}){
   const next=JSON.parse(JSON.stringify(currentManifest))
   const urls=[]
   for(const key of ['cnb','r2','obs']){
     const base=mirrorUrls[key]?.baseUrl
     if(base) urls.push(`${base.replace(/\/+$/,'')}/${patchFile}`)
   }
-  urls.push(`https://github.com/${githubRepo}/releases/download/v${version}/${patchFile}`)
+  if(includeGithub||!urls.length){
+    urls.push(`https://github.com/${githubRepo}/releases/download/v${version}/${patchFile}`)
+  }
   if(next.patch) next.patch.urls=[...new Set(urls)]
   return next
 }
@@ -413,6 +415,7 @@ function main(){
   const argVal=flag=>{const i=args.indexOf(flag);return i>=0&&args[i+1]?args[i+1]:''}
   const dryRun=args.includes('--dry-run')
   const checkOnly=args.includes('--check')
+  const patchOnly=args.includes('--patch-only')
   const onlyRaw=argVal('--only')
   const onlySet=onlyRaw?new Set(onlyRaw.split(',').map(s=>s.trim().toLowerCase()).filter(Boolean)):null
   const envFile=argVal('--env')||DEFAULT_ENV_FILE
@@ -437,7 +440,7 @@ function main(){
   if(!existsSync(releaseDir)){
     throw new Error(`未找到构建产物目录: ${releaseDir}（请先完成打包与 npm run build:patch）`)
   }
-  const artifacts=collectReleaseArtifacts(releaseDir,version)
+  const artifacts=collectReleaseArtifacts(releaseDir,version,{patchOnly})
   if(!artifacts.items.length) throw new Error(`目录为空: ${releaseDir}`)
 
   const want=id=>!onlySet||onlySet.has(id)
@@ -467,13 +470,15 @@ function main(){
       existingReadyUrls[m.id]={baseUrl:m.baseUrl,probeUrl:m.probeUrl||`${m.baseUrl}/ping.txt`}
     }
   }
-  const combinedMirrorUrls={...existingReadyUrls,...mirrorUrls}
+  const combinedMirrorUrls=patchOnly?mirrorUrls:{...existingReadyUrls,...mirrorUrls}
 
   // Refresh update.json with all ready mirror patch URLs before uploading!
   const updateJsonPath=join(releaseDir,'update.json')
   if(existsSync(updateJsonPath)){
     const curManifest=JSON.parse(readFileSync(updateJsonPath,'utf8'))
-    const nextManifest=buildUpdatedManifest(curManifest,{version,patchFile:artifacts.patchFile,mirrorUrls:combinedMirrorUrls})
+    const nextManifest=buildUpdatedManifest(curManifest,{
+      version,patchFile:artifacts.patchFile,mirrorUrls:combinedMirrorUrls,includeGithub:!patchOnly
+    })
     if(!dryRun){
       writeFileSync(updateJsonPath,JSON.stringify(nextManifest,null,2)+'\n')
       const upItem=artifacts.items.find(i=>i.name==='update.json')
@@ -500,31 +505,33 @@ function main(){
     console.log(`\n[OBS] 跳过（${byId.get('obs').hint}）`)
   }
 
-  // Update site/downloads.json & sync to official site server
-  const nextDl=buildUpdatedDownloadsJson(curDl,{
-    version,
-    artifacts,
-    mirrorUrls:uploadedUrls,
-    panShareUrl:cfg.panShareUrl,
-    panMacUrl:cfg.panMacUrl,
-    panWinUrl:cfg.panWinUrl
-  })
-  if(!dryRun){
-    writeFileSync(dlJsonPath,JSON.stringify(nextDl,null,2)+'\n')
-    console.log(`\n[Site] 已更新本地 ${dlJsonPath}`)
-  }else{
-    console.log('\n[dry-run] 生成的 site/downloads.json 预览:\n'+JSON.stringify(nextDl,null,2))
+  // Update site/downloads.json & sync to official site server (skip downloads.json on --patch-only so full installer links stay intact)
+  if(!patchOnly){
+    const nextDl=buildUpdatedDownloadsJson(curDl,{
+      version,
+      artifacts,
+      mirrorUrls:uploadedUrls,
+      panShareUrl:cfg.panShareUrl,
+      panMacUrl:cfg.panMacUrl,
+      panWinUrl:cfg.panWinUrl
+    })
+    if(!dryRun){
+      writeFileSync(dlJsonPath,JSON.stringify(nextDl,null,2)+'\n')
+      console.log(`\n[Site] 已更新本地 ${dlJsonPath}`)
+    }else{
+      console.log('\n[dry-run] 生成的 site/downloads.json 预览:\n'+JSON.stringify(nextDl,null,2))
+    }
   }
 
   if(want('site')&&cfg.siteSshTarget){
     if(dryRun){
-      console.log(`\n[dry-run] scp site/downloads.json & update.json -> ${cfg.siteSshTarget}/`)
+      console.log(`\n[dry-run] scp ${patchOnly?'update.json':'site/downloads.json & update.json'} -> ${cfg.siteSshTarget}/`)
     }else{
-      console.log(`\n[Site] 同步 downloads.json 与 update.json 到 ${cfg.siteSshTarget}/ ...`)
-      const toCopy=[dlJsonPath]
+      console.log(`\n[Site] 同步 ${patchOnly?'update.json':'downloads.json 与 update.json'} 到 ${cfg.siteSshTarget}/ ...`)
+      const toCopy=patchOnly?[]:[dlJsonPath]
       if(existsSync(updateJsonPath)) toCopy.push(updateJsonPath)
-      runCmd('scp',[...toCopy,`${cfg.siteSshTarget.replace(/\/+$/,'')}/`],{stdio:'inherit'})
-      console.log('[Site] 官网下载配置与热更新清单已上线！')
+      if(toCopy.length) runCmd('scp',[...toCopy,`${cfg.siteSshTarget.replace(/\/+$/,'')}/`],{stdio:'inherit'})
+      console.log(`[Site] 官网${patchOnly?'热更新清单':'下载配置与热更新清单'}已上线！`)
     }
   }
 }

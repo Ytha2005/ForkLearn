@@ -821,7 +821,7 @@ function listModels(engine,resolve=binary,run=launch,codexList=codex.models,acpO
       .then(r=>dshModels(r.configOptions||[])).finally(()=>fs.rmSync(cwd,{recursive:true,force:true}))
   }
   if(engine==='codex') return codexList({bin,env})
-  if(engine==='agy') return run(bin,['models'],'',undefined,undefined,30000).then(agyModels)
+  if(engine==='agy') return run(bin,['models'],'',undefined,undefined,60000).then(agyModels)
   return Promise.reject(Error('未知助手'))
 }
 module.exports={setTrace,dataDir,binary,findVersionedClaude,detectDeepSeekHarness,detectLocalCLI,prepareDshKeyHome,formatDshModel,installAgentCLI,isolatedCodexHome,claudeWatcher,agyModels,dshModels,dshModes,listModels,agents,command,decode,describe,approvals,claudeTools,check,login,makeRunner,runCLI:makeRunner()}

@@ -53,18 +53,25 @@ function notice(text,undo) {
   toast.hidden=false
   timer=setTimeout(()=>toast.hidden=true,undo?6000:3200)
 }
+let modalSeq=0
 function modal(title,items,ok,submit,danger=false) {
   if(typeof closePopover==='function') closePopover()
+  const seq=++modalSeq
+  dialog.dataset.seq=String(seq)
   $('dialog h2').textContent=title
   const error=el('div','error')
   error.hidden=true
   $('#body').replaceChildren(...items,error)
   $('dialog footer').hidden=!ok
-  $('#ok').textContent=ok
-  $('#ok').disabled=false
-  $('#ok').classList.toggle('danger',danger)
+  const okBtn=$('#ok')
+  okBtn.hidden=!ok
+  okBtn.style.display=''
+  okBtn.textContent=ok||''
+  okBtn.disabled=false
+  okBtn.classList.toggle('danger',danger)
   $('#modal').onsubmit=e=>{
     e.preventDefault()
+    if(!ok||typeof submit!=='function') return
     try {
       if(submit()!==false) dialog.close()
     } catch(err){error.textContent=err.message;error.hidden=false}
@@ -72,6 +79,10 @@ function modal(title,items,ok,submit,danger=false) {
   if(!dialog.open) dialog.showModal()
   $('#body input:not([type=file]),#body textarea')?.focus()
 }
+dialog?.addEventListener('close',()=>{
+  const okBtn=$('#ok')
+  if(okBtn){okBtn.hidden=false;okBtn.disabled=false;okBtn.style.display=''}
+})
 function copy(text) {
   navigator.clipboard?.writeText(text).then(()=>notice('已复制')).catch(()=>notice('请手动复制选中的文本'))
 }
@@ -4245,29 +4256,31 @@ function importDialog() {
   field.placeholder='粘贴模型的一段回答、Markdown 或对话 JSON…'
   file.type='file'
   file.accept='.forklearn,.zip,.txt,.md,.jsonl,.json'
-  let name='', pendingArchive=null
+  let name='', pendingArchive=null, importSeq=''
   field.oninput=()=>{name='';pendingArchive=null;file.value=''}
   file.onchange=async()=>{
     const f=file.files[0]
     if(!f) return
+    const mySeq=importSeq
+    const setBusy=busy=>{if(dialog.open&&dialog.dataset.seq===mySeq)$('#ok').disabled=busy}
     name=f.name
     pendingArchive=null
     field.value=''
     if(/\.(?:forklearn|zip)$/i.test(f.name)) {
       if(f.size>512*1024*1024){field.placeholder='课程包超过 512 MB 上限';return}
-      $('#ok').disabled=true
+      setBusy(true)
       try {
         pendingArchive=await f.arrayBuffer()
         field.placeholder='已加载课程包：'+f.name+'（点击下方「导入」立即恢复含原文件）'
       } catch {field.placeholder='读取课程包失败'}
-      finally {$('#ok').disabled=false}
+      finally {setBusy(false)}
       return
     }
     if(f.size>32*1024*1024){field.placeholder='文件超过 32 MB，请选择较小文件';return}
-    $('#ok').disabled=true
+    setBusy(true)
     try {field.value=await f.text()}
     catch{field.placeholder='读取失败，请粘贴原文'}
-    finally{$('#ok').disabled=false}
+    finally{setBusy(false)}
   }
   modal('导入课程包或会话',[el('p','','支持 .forklearn 完整课程包（含原始课件）、ForkLearn JSON 备份、助手 JSONL 或直接粘贴文本。'),file,field,title,source],'导入',()=>{
     if(pendingArchive) {
@@ -4293,6 +4306,7 @@ function importDialog() {
     openNode(r)
     if(!data.nodes) bottom(r)
   })
+  importSeq=dialog.dataset.seq
 }
 async function exportCourseArchive(r) {
   r=r||chain(active())[0]

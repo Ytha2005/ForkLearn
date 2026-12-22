@@ -406,6 +406,23 @@
     return '';
   }
 
+  function buildTrackedDownloadHref(channelId, fileKey, directUrl) {
+    if (!directUrl) return '#download';
+    if (!/^https?:$/i.test(location.protocol) || /^(localhost|127\.0\.0\.1)$/i.test(location.hostname)) {
+      return directUrl;
+    }
+    const plat = fileKey === 'macArm64' ? 'mac' : (fileKey === 'winSetup' ? 'win' : '');
+    if (!plat) return directUrl;
+    const params = new URLSearchParams();
+    params.set('ch', channelId);
+    if (channelId === 'cn') {
+      const readyMirrors = getReadyCnMirrors();
+      const picked = readyMirrors.find(m => m.id === activeCnMirrorId) || readyMirrors[0];
+      if (picked?.id) params.set('m', picked.id);
+    }
+    return `/dl/${plat}?${params.toString()}`;
+  }
+
   function renderDownload() {
     chPills.forEach(p => p.classList.toggle('is-active', p.dataset.ch === activeChannel));
     const v = dlConfig.version || '1.0.0';
@@ -417,7 +434,7 @@
     for (const btn of [dlMacBtn, dlWinBtn]) {
       if (!btn) continue;
       const u = resolveUrl(activeChannel, btn.dataset.fileKey);
-      btn.href = u || '#download';
+      btn.href = buildTrackedDownloadHref(activeChannel, btn.dataset.fileKey, u);
       btn.target = u ? '_blank' : '_self';
       btn.rel = u ? 'noopener' : '';
     }

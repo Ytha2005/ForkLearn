@@ -275,3 +275,16 @@ test('vault.js 损坏密文/损坏密钥自愈与 diagnostics.js 多平台路径
     assert.ok(!diag.text.includes(secret),'脱敏诊断不得泄露：'+secret)
   }
 })
+
+test('modal() 严格重置共享 #ok 按钮显隐与提交守卫，防止「导入资料」后全局弹窗确定键消失',()=>{
+  const appSrc=fs.readFileSync(join(__dirname,'../web/app.js'),'utf8')
+  const modalBlock=appSrc.slice(appSrc.indexOf('function modal('),appSrc.indexOf('function copy('))
+  assert.match(modalBlock,/okBtn\.hidden=!ok/,'modal() 必须重置 #ok.hidden')
+  assert.match(modalBlock,/okBtn\.disabled=false/,'modal() 必须重置 #ok.disabled')
+  assert.match(modalBlock,/typeof submit!=='function'/,'无 submit 回调的弹窗回车不得抛错')
+  assert.match(modalBlock,/addEventListener\('close'[\s\S]*okBtn\.hidden=false/,'dialog 关闭后必须兜底恢复 #ok 可见')
+
+  const studySrc=fs.readFileSync(join(__dirname,'../web/study.js'),'utf8')
+  const syncBlock=studySrc.slice(studySrc.indexOf('const syncFooter=()=>{'),studySrc.indexOf('const drawTab=()=>{'))
+  assert.match(syncBlock,/foot\.hidden=tab==='file'/,'导入本地文件标签页应整栏隐藏空白 footer 而非只留孤立取消键')
+})
