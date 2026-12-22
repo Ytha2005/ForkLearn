@@ -472,8 +472,8 @@ const Study=(()=>{
   }
   const fileBlobCache=new Map()
   let fileBlobCacheBytes=0
-  const MAX_FILE_BLOB_ITEM=64*1024*1024
-  const MAX_FILE_BLOB_TOTAL=180*1024*1024
+  const MAX_FILE_BLOB_ITEM=32*1024*1024
+  const MAX_FILE_BLOB_TOTAL=80*1024*1024
   function cacheFileBlob(key,val){
     const sz=val?.size||val?.byteLength||0
     if(!val||sz<=0||sz>MAX_FILE_BLOB_ITEM)return
@@ -533,6 +533,7 @@ const Study=(()=>{
         resolve(req.result)
       }
       tx.onabort=()=>reject(Error('资料库操作失败，请检查剩余空间'))
+      tx.onerror=()=>reject(Error('资料库读取失败，请重试'))
     })
   }
   function cleanup(r){
@@ -928,24 +929,84 @@ const Study=(()=>{
     }
     return bytes
   }
+  function releaseCanvas(cv){
+    if(!cv||typeof cv!=='object')return
+    try{cv.width=0;cv.height=0}catch{}
+  }
+  function canvasPixelBytes(cv){
+    return Math.max(0,(Number(cv?.width)||0)*(Number(cv?.height)||0)*4)
+  }
+  function isCanvasUsable(cv){
+    if(!cv||!(cv.width>0&&cv.height>0))return false
+    try{
+      const ctx=cv.getContext('2d')
+      if(!ctx||ctx.isContextLost?.())return false
+    }catch{return false}
+    return true
+  }
+  const renderDiagLog=[]
+  let gpuResetCount=0
+  function recordRenderDiag(kind,err='',ext=''){
+    const rawCode=String(err?.name||err?.code||err?.message||err||'').replace(/\s+/g,' ').trim()
+    // Strip any file paths, URLs, or personal text; keep short diagnostic token only.
+    const safeCode=rawCode
+      .replace(/[A-Za-z]:\\[^\s]+/g,'[path]')
+      .replace(/\/(?:Users|home|var|tmp)[^\s]+/g,'[path]')
+      .slice(0,90)
+    renderDiagLog.push({
+      ts:new Date().toISOString(),
+      kind:String(kind||'render').slice(0,32),
+      code:safeCode,
+      ext:String(ext||'').toLowerCase().slice(0,12)
+    })
+    if(renderDiagLog.length>30)renderDiagLog.shift()
+  }
   const officeImageCache=new Map()
+  let officeImageCacheBytes=0
+  const MAX_OFFICE_IMAGE_ENTRIES=40
+  const MAX_OFFICE_IMAGE_BYTES=40*1024*1024
+  function deleteOfficeImageEntry(k){
+    const old=officeImageCache.get(k)
+    if(!old)return
+    officeImageCacheBytes=Math.max(0,officeImageCacheBytes-(old.bytes||0))
+    officeImageCache.delete(k)
+    releaseCanvas(old.source)
+  }
+  function setOfficeImageEntry(k,entry){
+    if(officeImageCache.has(k))deleteOfficeImageEntry(k)
+    const bytes=canvasPixelBytes(entry.source)
+    entry.bytes=bytes
+    while((officeImageCache.size>=MAX_OFFICE_IMAGE_ENTRIES||(officeImageCacheBytes+bytes>MAX_OFFICE_IMAGE_BYTES&&officeImageCache.size>0))&&officeImageCache.size>0){
+      deleteOfficeImageEntry(officeImageCache.keys().next().value)
+    }
+    officeImageCache.set(k,entry)
+    officeImageCacheBytes+=bytes
+  }
   async function decodeOfficeImageCached(cacheKey,raw,imgPath='',maxSide=1280){
     if(cacheKey&&officeImageCache.has(cacheKey)){
       const hit=officeImageCache.get(cacheKey)
-      officeImageCache.delete(cacheKey);officeImageCache.set(cacheKey,hit)
-      const c=el('canvas')
-      c.width=hit.width;c.height=hit.height
-      if(hit.cssW)c.style.width=hit.cssW
-      c.getContext('2d').drawImage(hit.source,0,0)
-      return c
+      if(isCanvasUsable(hit.source)){
+        officeImageCache.delete(cacheKey);officeImageCache.set(cacheKey,hit)
+        const c=el('canvas')
+        c.width=hit.width;c.height=hit.height
+        if(hit.cssW)c.style.width=hit.cssW
+        const ctx=c.getContext('2d')
+        if(ctx&&!ctx.isContextLost?.()){
+          ctx.drawImage(hit.source,0,0)
+          return c
+        }
+      }
+      deleteOfficeImageEntry(cacheKey)
     }
     const cv=await decodeOfficeImageToCanvas(raw,imgPath,maxSide)
     if(cacheKey&&cv.width>0&&cv.height>0){
       const snap=el('canvas')
       snap.width=cv.width;snap.height=cv.height
-      snap.getContext('2d').drawImage(cv,0,0)
-      if(officeImageCache.size>=120)officeImageCache.delete(officeImageCache.keys().next().value)
-      officeImageCache.set(cacheKey,{width:cv.width,height:cv.height,cssW:cv.style.width||'',source:snap})
+      const sctx=snap.getContext('2d',{willReadFrequently:true})
+      if(sctx){
+        sctx.drawImage(cv,0,0)
+        setOfficeImageEntry(cacheKey,{width:cv.width,height:cv.height,cssW:cv.style.width||'',source:snap})
+      }
     }
     return cv
   }
@@ -1288,9 +1349,10 @@ const Study=(()=>{
         return await runRasterJob(async()=>{
           if(Array.isArray(pg.figBoxes)&&!(pg.figBoxesPreOcr&&pg.ocr))return pg.figBoxes
           const lease=acquirePdfProxy(r,d)
+          let p=null
           try{
             const book=await lease.promise
-            const p=await book.getPage(pageIdx+1)
+            p=await book.getPage(pageIdx+1)
             const v=p.getViewport({scale:1})
             const {OPS}=await pdfModule
             const ops=await p.getOperatorList()
@@ -1303,6 +1365,7 @@ const Study=(()=>{
             pg.figBoxes=[]
             return pg.figBoxes
           }finally{
+            try{p?.cleanup?.()}catch{}
             lease.releaseProxy()
           }
         },null,'low').catch(()=>[])
@@ -1628,7 +1691,8 @@ const Study=(()=>{
     const c=m?.section||null
     const rng=m?.range||(c?.doc===d.id?{start:c.start,end:c.end}:{start:s.i,end:s.i})
     const cont=!!(c&&!u.single)
-    return [r.id,d.id,s.docs.length,isOutlineReady(r)?'ready':'unplanned',u.planning?'plan':'',u.guide?'guide':'',cont?'cont':'single:'+s.i,c?.id||'',rng.start,rng.end,u.plain?1:0,u.original?1:0,u.zoom||1,d.missing?1:0].join('|')
+    const pageListLen=Array.isArray(rng.pageList)?rng.pageList.length:Math.max(0,(rng.end??0)-(rng.start??0)+1)
+    return [r.id,d.id,d.ext||'',d.convertedFromOffice?1:0,d.pages?.length||0,d.pagesLost?1:0,s.docs.length,isOutlineReady(r)?'ready':'unplanned',u.planning?'plan':'',u.guide?'guide':'',cont?'cont':'single:'+s.i,c?.id||'',rng.start,rng.end,pageListLen,u.showBlankPages?1:0,u.plain?1:0,u.original?1:0,u.zoom||1,d.missing?1:0].join('|')
   }
   function canReusePanel(r,existingEl){
     if(!existingEl||!existingEl.isConnected||!r?.study)return false
@@ -1671,28 +1735,101 @@ const Study=(()=>{
     wrap.ondragover=e=>{e.preventDefault();wrap.classList.add('dropping')}
     wrap.ondragleave=()=>wrap.classList.remove('dropping')
     wrap.ondrop=async e=>{e.preventDefault();wrap.classList.remove('dropping');const dropped=await collectDroppedFiles(e.dataTransfer);if(dropped.length)addFiles(r,dropped)}
-    if(!hadJump)requestAnimationFrame(()=>{body.scrollTop=position.get(body.dataset.key)||0})
+    if(!hadJump)requestAnimationFrame(()=>{
+      body.scrollTop=position.get(body.dataset.key)||0
+      body._ensureVisibleSlots?.()
+    })
     return wrap
   }
 
-  // Keep only the active PDF proxy per topic. Extracted text remains available for search.
-  let pdfModule
-  async function pdf(bytes){
+  // Share a single PDF.js Web Worker across pooled PDF documents so opening multiple slides/textbooks
+  // never spawns 12 separate V8/WASM worker isolates or exhausts RAM on 8-16 GB laptops.
+  let pdfModule, sharedPdfWorker=null
+  async function getSharedPdfWorker(lib){
+    if(sharedPdfWorker&&!sharedPdfWorker.destroyed)return sharedPdfWorker
+    sharedPdfWorker=new lib.PDFWorker({name:'forklearn-pdf-worker',verbosity:lib.VerbosityLevel?.ERRORS??0})
+    return sharedPdfWorker
+  }
+  function resetSharedPdfWorker(){
+    const old=sharedPdfWorker
+    sharedPdfWorker=null
+    if(old&&!old.destroyed){try{old.destroy()}catch{}}
+  }
+  async function pdf(bytes,{dedicatedWorker=false}={}){
     const lib=await (pdfModule??=import('/pdf/build/pdf.mjs'))
     lib.GlobalWorkerOptions.workerSrc='/pdf/build/pdf.worker.min.mjs'
     const safeBytes=bytes instanceof Uint8Array?bytes.slice():bytes
-    return lib.getDocument({data:safeBytes,cMapUrl:'/pdf/cmaps/',cMapPacked:true,standardFontDataUrl:'/pdf/standard_fonts/',wasmUrl:'/pdf/wasm/',isEvalSupported:false,verbosity:lib.VerbosityLevel?.ERRORS??0}).promise
+    const opts={
+      data:safeBytes,
+      cMapUrl:'/pdf/cmaps/',
+      cMapPacked:true,
+      iccUrl:'/pdf/iccs/',
+      standardFontDataUrl:'/pdf/standard_fonts/',
+      wasmUrl:'/pdf/wasm/',
+      isEvalSupported:false,
+      verbosity:lib.VerbosityLevel?.ERRORS??0
+    }
+    if(!dedicatedWorker&&typeof lib.PDFWorker==='function'){
+      opts.worker=await getSharedPdfWorker(lib)
+    }
+    return lib.getDocument(opts).promise
   }
   const rasterCache=new Map()
+  let rasterCacheBytes=0
+  const MAX_RASTER_CACHE_ENTRIES=28
+  const MAX_RASTER_CACHE_BYTES=88*1024*1024
+  function deleteRasterCacheEntry(k){
+    const old=rasterCache.get(k)
+    if(!old)return
+    rasterCacheBytes=Math.max(0,rasterCacheBytes-(old.bytes||0))
+    rasterCache.delete(k)
+    releaseCanvas(old.source)
+  }
+  function setRasterCacheEntry(k,entry){
+    const existing=rasterCache.get(k)
+    if(existing&&existing!==entry)deleteRasterCacheEntry(k)
+    else if(existing===entry){rasterCache.delete(k);rasterCache.set(k,entry);return}
+    const bytes=canvasPixelBytes(entry.source)
+    entry.bytes=bytes
+    while((rasterCache.size>=MAX_RASTER_CACHE_ENTRIES||(rasterCacheBytes+bytes>MAX_RASTER_CACHE_BYTES&&rasterCache.size>0))&&rasterCache.size>0){
+      deleteRasterCacheEntry(rasterCache.keys().next().value)
+    }
+    rasterCache.set(k,entry)
+    rasterCacheBytes+=bytes
+  }
   const figureCropCache=new Map()
+  let figureCropCacheBytes=0
+  const MAX_FIGURE_CROP_ENTRIES=40
+  const MAX_FIGURE_CROP_BYTES=40*1024*1024
+  function deleteFigureCropEntry(k){
+    const old=figureCropCache.get(k)
+    if(!old)return
+    figureCropCacheBytes=Math.max(0,figureCropCacheBytes-(old.bytes||0))
+    figureCropCache.delete(k)
+    if(old.source)releaseCanvas(old.source)
+  }
+  function setFigureCropEntry(k,entry){
+    if(figureCropCache.has(k))deleteFigureCropEntry(k)
+    const bytes=entry.source?canvasPixelBytes(entry.source):0
+    entry.bytes=bytes
+    while((figureCropCache.size>=MAX_FIGURE_CROP_ENTRIES||(figureCropCacheBytes+bytes>MAX_FIGURE_CROP_BYTES&&figureCropCache.size>0))&&figureCropCache.size>0){
+      deleteFigureCropEntry(figureCropCache.keys().next().value)
+    }
+    figureCropCache.set(k,entry)
+    figureCropCacheBytes+=bytes
+  }
   const inflightRasters=new Map()
   function cloneCachedCanvas(entry,maxTarget=0){
+    if(!entry||!isCanvasUsable(entry.source))return null
     const c=el('canvas')
     const longest=Math.max(entry.width,entry.height)
     const downScale=(maxTarget>0&&longest>maxTarget*1.22)?(maxTarget/longest):1
     c.width=Math.max(1,Math.round(entry.width*downScale))
     c.height=Math.max(1,Math.round(entry.height*downScale))
     const ctx=c.getContext('2d')
+    if(!ctx||ctx.isContextLost?.()){releaseCanvas(c);return null}
+    ctx.fillStyle='#ffffff'
+    ctx.fillRect(0,0,c.width,c.height)
     if(downScale<1){ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high'}
     ctx.drawImage(entry.source,0,0,c.width,c.height)
     if(entry.lines){
@@ -1703,16 +1840,16 @@ const Study=(()=>{
     return c
   }
   const pdfProxyPool=new Map()
-  const MAX_PDF_PROXIES=12
-  const MAX_PDF_POOL_BYTES=220*1024*1024
+  const MAX_PDF_PROXIES=5
+  const MAX_PDF_POOL_BYTES=110*1024*1024
   function evictIdlePdfProxies(){
     let totalBytes=0
     for(const v of pdfProxyPool.values())totalBytes+=v.bytes||0
     if(pdfProxyPool.size<=MAX_PDF_PROXIES&&totalBytes<=MAX_PDF_POOL_BYTES)return
-    // Prefer evicting giant (>80 MB) idle scanned textbooks first so small slides/exams stay warm in RAM!
+    // Prefer evicting giant (>45 MB) idle scanned textbooks first so small slides/exams stay warm in RAM!
     const idle=[...pdfProxyPool.entries()]
       .filter(([,v])=>v.refs<=0)
-      .sort((a,b)=>((b[1].bytes>80*1024*1024?1:0)-(a[1].bytes>80*1024*1024?1:0))||(a[1].lastUsed-b[1].lastUsed))
+      .sort((a,b)=>((b[1].bytes>45*1024*1024?1:0)-(a[1].bytes>45*1024*1024?1:0))||(a[1].lastUsed-b[1].lastUsed))
     while((pdfProxyPool.size>MAX_PDF_PROXIES||totalBytes>MAX_PDF_POOL_BYTES)&&idle.length){
       const [k,ent]=idle.shift()
       pdfProxyPool.delete(k)
@@ -1755,14 +1892,57 @@ const Study=(()=>{
     const key=r.id+':'+d.id
     const ent=pdfProxyPool.get(key)
     if(ent){
+      // Always remove from pool immediately so retries NEVER re-acquire a failing/stalled proxy!
+      pdfProxyPool.delete(key)
       if(ent.refs<=0){
-        pdfProxyPool.delete(key)
         ent.promise.then(p=>p.destroy()).catch(()=>{})
       }else{
         ent.closeWhenIdle=true
       }
     }
-    for(const k of [...rasterCache.keys()])if(k.startsWith(key+':'))rasterCache.delete(k)
+    for(const k of [...rasterCache.keys()])if(k.startsWith(key+':'))deleteRasterCacheEntry(k)
+  }
+  function clearAllCanvasCaches(){
+    for(const k of [...rasterCache.keys()])deleteRasterCacheEntry(k)
+    for(const k of [...figureCropCache.keys()])deleteFigureCropEntry(k)
+    for(const k of [...officeImageCache.keys()])deleteOfficeImageEntry(k)
+  }
+  function recoverVisibleSlidesAfterGpuReset(reason='gpu-reset'){
+    gpuResetCount++
+    recordRenderDiag('gpu-reset',reason,'')
+    clearAllCanvasCaches()
+    // Re-render any visible slide slots whose canvases were wiped by a GPU process reset
+    const bodyEl=document.querySelector('#workspace > .learning > .studyBody')
+    if(!bodyEl)return
+    for(const slot of bodyEl.querySelectorAll('.sectionPage[data-rendered="1"]')){
+      if(!slot.querySelector('.paper > canvas,.tallPdfStack'))continue
+      const h=Math.round(slot.offsetHeight)
+      if(h>100)slot.style.minHeight=h+'px'
+      for(const cv of slot.querySelectorAll('canvas'))releaseCanvas(cv)
+      slot.replaceChildren()
+      delete slot.dataset.rendered
+    }
+    if(typeof bodyEl._ensureVisibleSlots==='function'){
+      requestAnimationFrame(()=>bodyEl._ensureVisibleSlots?.())
+    }else{
+      const activeRoot=center&&chain(active())[0]
+      if(activeRoot?.study)refresh(activeRoot)
+    }
+  }
+  function getRenderDiagnostics(){
+    return {
+      renderStats:{
+        rasterCacheCount:rasterCache.size,
+        rasterCacheMB:Math.round((rasterCacheBytes/(1024*1024))*10)/10,
+        officeCacheCount:officeImageCache.size,
+        figureCacheCount:figureCropCache.size,
+        pdfPoolCount:pdfProxyPool.size,
+        fileBlobCacheMB:Math.round((fileBlobCacheBytes/(1024*1024))*10)/10,
+        activeRasters,
+        gpuResets:gpuResetCount
+      },
+      recentRenderErrors:renderDiagLog.slice(-30)
+    }
   }
   function release(r){
     const u=ui(r)
@@ -1770,22 +1950,22 @@ const Study=(()=>{
     delete u.proxy;delete u.pdf
     for(const [k,ent] of [...pdfProxyPool.entries()]){
       if(ent.topicId!==r.id)continue
+      pdfProxyPool.delete(k)
       if(ent.refs<=0){
-        pdfProxyPool.delete(k)
         ent.promise.then(p=>p.destroy()).catch(()=>{})
       }else{
         ent.closeWhenIdle=true
       }
     }
     dropFileBlobCache('file/'+r.id+'/',true)
-    for(const k of [...rasterCache.keys()])if(k.startsWith(r.id+':'))rasterCache.delete(k)
-    for(const k of [...figureCropCache.keys()])if(k.startsWith(r.id+':'))figureCropCache.delete(k)
-    for(const k of [...officeImageCache.keys()])if(k.startsWith(r.id+':'))officeImageCache.delete(k)
+    for(const k of [...rasterCache.keys()])if(k.startsWith(r.id+':'))deleteRasterCacheEntry(k)
+    for(const k of [...figureCropCache.keys()])if(k.startsWith(r.id+':'))deleteFigureCropEntry(k)
+    for(const k of [...officeImageCache.keys()])if(k.startsWith(r.id+':'))deleteOfficeImageEntry(k)
   }
   async function parsePDF(bytes,report,meta=null){
     let book
     try{
-      book=await pdf(bytes)
+      book=await pdf(bytes,{dedicatedWorker:true})
     }catch(e){
       if(e?.name==='PasswordException'||/password/i.test(String(e?.message||''))){
         throw Error('PDF 已加密或设有打开密码，请先解除密码后再导入')
@@ -1968,7 +2148,9 @@ const Study=(()=>{
             continue
           }
           const pageMeta={}
-          let effectiveExt=ext, storeBlob=f, pages=null, convertedFromOffice=false
+          // Wrap imported bytes into a self-contained Blob so Windows temp-folder/archive drag-drops never break with NotReadableError!
+          const fallbackMime=f.type||(ext==='pdf'?'application/pdf':'application/octet-stream')
+          let effectiveExt=ext, storeBlob=new Blob([bytes],{type:fallbackMime}), pages=null, convertedFromOffice=false
           if(OFFICE_CONVERT_EXTS.includes(ext)&&officeEngInfo?.available){
             report('原生排版转换中…')
             const conv=officePreConverted.has(f)?(await officePreConverted.get(f)):(await convertOfficeToPdfClient(bytes,ext))
@@ -2067,37 +2249,73 @@ const Study=(()=>{
       lowRasterWaiters.shift()()
     }
   }
-  function runRasterJob(job,signal=null,priority='high',{urgent=false,canRun=null}={}){
+  function runRasterJob(job,signal=null,priority='high',{urgent=false,canRun=null,onControl=null}={}){
     if(signal?.aborted)return Promise.reject(signal.reason||Error('已停止'))
     if(canRun&&!canRun())return Promise.reject(Error('STALE_RENDER'))
-    const isHigh=priority!=='low'
-    const q=isHigh?highRasterWaiters:lowRasterWaiters
+    let isHigh=priority!=='low'
     return new Promise((ok,bad)=>{
       let started=false
+      const removeFromQueue=()=>{
+        const hi=highRasterWaiters.indexOf(goJob)
+        if(hi>=0)highRasterWaiters.splice(hi,1)
+        const lo=lowRasterWaiters.indexOf(goJob)
+        if(lo>=0)lowRasterWaiters.splice(lo,1)
+      }
       const onAbort=()=>{
         if(started)return
-        const idx=q.indexOf(goJob)
-        if(idx>=0)q.splice(idx,1)
+        removeFromQueue()
         bad(signal.reason||Error('已停止'))
       }
       if(signal)signal.addEventListener('abort',onAbort,{once:true})
       const goJob=async()=>{
+        if(started)return
         started=true
         if(signal)signal.removeEventListener('abort',onAbort)
         if(signal?.aborted){bad(signal.reason||Error('已停止'));pumpRasterQueue();return}
         if(canRun&&!canRun()){bad(Error('STALE_RENDER'));pumpRasterQueue();return}
+        const ranAsHigh=isHigh
         activeRasters++
-        if(!isHigh)activeLowRasters++
+        if(!ranAsHigh)activeLowRasters++
         try{ok(await job())}catch(e){bad(e)}
         finally{
           activeRasters--
-          if(!isHigh)activeLowRasters--
+          if(!ranAsHigh)activeLowRasters--
           pumpRasterQueue()
         }
       }
+      // Allow a foreground high-priority caller that deduplicates onto a queued low-priority job
+      // to promote it immediately instead of starving behind background batches!
+      if(typeof onControl==='function'){
+        onControl({
+          promote(makeUrgent=false){
+            if(started||isHigh)return
+            isHigh=true
+            const lo=lowRasterWaiters.indexOf(goJob)
+            if(lo>=0)lowRasterWaiters.splice(lo,1)
+            if(activeRasters<2)goJob()
+            else if(makeUrgent)highRasterWaiters.unshift(goJob)
+            else highRasterWaiters.push(goJob)
+          }
+        })
+      }
       if(isHigh?(activeRasters<2):(!highRasterWaiters.length&&activeLowRasters<1&&activeRasters===0))goJob()
-      else if(isHigh&&urgent)q.unshift(goJob)
-      else q.push(goJob)
+      else if(isHigh&&urgent)highRasterWaiters.unshift(goJob)
+      else (isHigh?highRasterWaiters:lowRasterWaiters).push(goJob)
+    })
+  }
+  function withRenderTimeout(promise,ms,label,onTimeout=null){
+    let timer=null
+    return new Promise((resolve,reject)=>{
+      timer=setTimeout(()=>{
+        try{onTimeout?.()}catch{}
+        const err=Error(label||'RENDER_TIMEOUT')
+        err.code='RENDER_TIMEOUT'
+        reject(err)
+      },ms)
+      Promise.resolve(promise).then(
+        val=>{clearTimeout(timer);resolve(val)},
+        err=>{clearTimeout(timer);reject(err)}
+      )
     })
   }
   // Lazy-loaded open-source Office renderer bundle (docx-preview + PptxViewJS): zero startup overhead for PDF/MD!
@@ -2150,33 +2368,48 @@ const Study=(()=>{
       const stack=box('tallPdfStack')
       stack.dataset.fullWidth=String(fullW)
       stack.dataset.fullHeight=String(fullH)
-      const renderTile=async(tileIdx,slotEl)=>{
-        if(slotEl.dataset.tileDone==='1'||!slotEl.isConnected)return
+      let tileChain=Promise.resolve()
+      const renderTile=(tileIdx,slotEl)=>{
+        if(slotEl.dataset.tileDone==='1'||!slotEl.isConnected)return Promise.resolve()
         slotEl.dataset.tileDone='1'
-        const y0=tileIdx*tileH
-        const h=Math.min(tileH,fullH-y0)
-        const cv=el('canvas','tallPdfTile')
-        cv.width=fullW;cv.height=h
-        const ctx=cv.getContext('2d')
-        ctx.fillStyle='#ffffff';ctx.fillRect(0,0,fullW,h)
-        const tileLease=acquirePdfProxy(r,d)
-        try{
-          const b2=await tileLease.promise
-          if(!slotEl.isConnected)return
-          const p2=await b2.getPage(i+1)
-          const vp=p2.getViewport({scale})
-          await p2.render({canvasContext:ctx,viewport:vp,transform:[1,0,0,1,0,-y0]}).promise
-          if(!slotEl.isConnected)return
-          slotEl.style.aspectRatio=''
-          slotEl.replaceChildren(cv)
-        }finally{
-          tileLease.releaseProxy()
+        const run=async()=>{
+          if(!slotEl.isConnected){delete slotEl.dataset.tileDone;return}
+          const y0=tileIdx*tileH
+          const h=Math.min(tileH,fullH-y0)
+          const cv=el('canvas','tallPdfTile')
+          cv.width=fullW;cv.height=h
+          const ctx=cv.getContext('2d')
+          if(!ctx||ctx.isContextLost?.()){releaseCanvas(cv);delete slotEl.dataset.tileDone;return}
+          ctx.fillStyle='#ffffff';ctx.fillRect(0,0,fullW,h)
+          const tileLease=acquirePdfProxy(r,d)
+          let p2=null
+          try{
+            const b2=await withRenderTimeout(tileLease.promise,25000,'PDF_OPEN_TIMEOUT')
+            if(!slotEl.isConnected){releaseCanvas(cv);return}
+            p2=await withRenderTimeout(b2.getPage(i+1),15000,'PDF_PAGE_TIMEOUT')
+            const vp=p2.getViewport({scale})
+            const task=p2.render({canvasContext:ctx,viewport:vp,transform:[1,0,0,1,0,-y0]})
+            await withRenderTimeout(task.promise,20000,'PDF_TILE_TIMEOUT',()=>{try{task.cancel()}catch{}})
+            if(!slotEl.isConnected){releaseCanvas(cv);return}
+            slotEl.style.aspectRatio=''
+            slotEl.replaceChildren(cv)
+          }catch(err){
+            releaseCanvas(cv)
+            delete slotEl.dataset.tileDone
+            recordRenderDiag('tall-pdf-tile-error',err,'pdf')
+            throw err
+          }finally{
+            try{p2?.cleanup?.()}catch{}
+            tileLease.releaseProxy()
+          }
         }
+        tileChain=tileChain.then(run,run)
+        return tileChain
       }
       const tileObs=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
+        if(!stack.isConnected){tileObs.disconnect();return}
         for(const ent of entries){
-          if(!ent.target.isConnected){tileObs.disconnect();return}
-          if(!ent.isIntersecting)continue
+          if(!ent.target.isConnected||!ent.isIntersecting)continue
           tileObs.unobserve(ent.target)
           renderTile(+ent.target.dataset.tile,ent.target).catch(()=>{})
         }
@@ -2199,6 +2432,7 @@ const Study=(()=>{
       onReady?.(stack)
       return true
     }finally{
+      try{pg?.cleanup?.()}catch{}
       lease.releaseProxy()
     }
   }
@@ -2210,37 +2444,60 @@ const Study=(()=>{
       const hit=rasterCache.get(pageKey)
       if((hit.maxTarget||0)<maxTarget*0.9)return null
       if(needPdfText&&hit.lines===undefined)return null
+      const cloned=cloneCachedCanvas(hit,maxTarget)
+      if(!cloned){deleteRasterCacheEntry(pageKey);return null}
       rasterCache.delete(pageKey);rasterCache.set(pageKey,hit)
-      return cloneCachedCanvas(hit,maxTarget)
+      return cloned
     }
     const cached=tryCacheHit()
     if(cached)return Promise.resolve(cached)
     const inflight=inflightRasters.get(pageKey)
     if(inflight&&inflight.maxTarget>=maxTarget*0.9&&(!needPdfText||inflight.needPdfText)&&!signal){
-      return inflight.promise.then(entry=>cloneCachedCanvas(entry,maxTarget))
+      if(priority!=='low')inflight.promote?.(urgent)
+      return inflight.promise.then(entry=>{
+        const cloned=cloneCachedCanvas(entry,maxTarget)
+        if(!cloned)throw Error('CANVAS_EVICTED')
+        return cloned
+      })
     }
+    let jobCtrl=null
     const workPromise=runRasterJob(async()=>{
       if(signal?.aborted)throw signal.reason||Error('已停止')
       if(canRun&&!canRun())throw Error('STALE_RENDER')
       const cachedLater=tryCacheHit()
       if(cachedLater)return {width:cachedLater.width,height:cachedLater.height,maxTarget,lines:cachedLater.lines,source:cachedLater}
-      let canvas=el('canvas'),g=canvas.getContext('2d')
+      // Back raster cache with CPU SkBitmap (`willReadFrequently: true`) so cached pages consume ZERO GPU VRAM
+      // and survive Windows Direct3D / Chromium GPU process resets intact!
+      let canvas=el('canvas'),g=canvas.getContext('2d',{willReadFrequently:true})
+      if(!g)throw Error('CANVAS_CONTEXT_FAILED')
       if(d.ext==='pdf'){
         const lease=acquirePdfProxy(r,d)
+        let p=null
         try{
-          const book=await lease.promise
+          const book=await withRenderTimeout(lease.promise,28000,'PDF_OPEN_TIMEOUT',()=>{
+            recordRenderDiag('pdf-open-timeout','PDF_OPEN_TIMEOUT','pdf')
+            evictDocPdfProxy(r,d)
+            resetSharedPdfWorker()
+          })
           if(signal?.aborted)throw signal.reason||Error('已停止')
           if(canRun&&!canRun())throw Error('STALE_RENDER')
-          const p=await book.getPage(i+1)
+          p=await withRenderTimeout(book.getPage(i+1),18000,'PDF_PAGE_TIMEOUT')
           const v=p.getViewport({scale:1})
-          const tall=v.height>v.width*3.5
-          const scale=tall?Math.min(2.5,Math.min(1600/Math.max(1,v.width),12000/Math.max(1,v.height))):Math.min(3,maxTarget/Math.max(v.width,v.height))
+          const vw=Math.max(1,Number(v.width)||1), vh=Math.max(1,Number(v.height)||1)
+          const tall=vh>vw*3.5
+          const scale=tall?Math.min(2.5,Math.min(1600/vw,12000/vh)):Math.min(3,maxTarget/Math.max(vw,vh))
           const vp=p.getViewport({scale})
-          canvas.width=Math.ceil(vp.width);canvas.height=Math.ceil(vp.height)
+          canvas.width=Math.max(1,Math.ceil(vp.width));canvas.height=Math.max(1,Math.ceil(vp.height))
+          g.fillStyle='#ffffff';g.fillRect(0,0,canvas.width,canvas.height)
           const renderTask=p.render({canvasContext:g,viewport:vp})
           const abortRender=()=>{try{renderTask.cancel()}catch{}}
           if(signal)signal.addEventListener('abort',abortRender,{once:true})
-          try{await renderTask.promise}finally{if(signal)signal.removeEventListener('abort',abortRender)}
+          try{
+            await withRenderTimeout(renderTask.promise,22000,'PDF_RENDER_TIMEOUT',()=>{
+              abortRender()
+              recordRenderDiag('pdf-render-timeout','PDF_RENDER_TIMEOUT','pdf')
+            })
+          }finally{if(signal)signal.removeEventListener('abort',abortRender)}
           if(needPdfText){
             try{
               const lib=await pdfModule
@@ -2253,38 +2510,51 @@ const Study=(()=>{
             }catch{canvas.lines=[]}
           }
         }finally{
+          try{p?.cleanup?.()}catch{}
           lease.releaseProxy()
         }
       }else if(d.ext==='pptx'){
-        const pv=await acquirePptxViewer(r,d)
+        const pv=await withRenderTimeout(acquirePptxViewer(r,d),25000,'PPTX_OPEN_TIMEOUT')
         if(signal?.aborted)throw signal.reason||Error('已停止')
         if(canRun&&!canRun())throw Error('STALE_RENDER')
-        canvas=await pv.renderSlide(i,maxTarget)
+        const rawSlide=await withRenderTimeout(pv.renderSlide(i,maxTarget),20000,'PPTX_RENDER_TIMEOUT')
+        if(rawSlide&&rawSlide.width>0&&rawSlide.height>0){
+          canvas.width=rawSlide.width;canvas.height=rawSlide.height
+          g.fillStyle='#ffffff';g.fillRect(0,0,canvas.width,canvas.height)
+          g.drawImage(rawSlide,0,0)
+          releaseCanvas(rawSlide)
+        }else{
+          throw Error('PPTX_EMPTY_CANVAS')
+        }
       }else{
         const blob=await file(r,d)
         if(!blob){d.missing=true;throw Error('MISSING_BLOB')}
-        const img=await createImageBitmap(blob)
-        const scale=Math.min(1,maxTarget/Math.max(img.width,img.height))
-        canvas.width=Math.ceil(img.width*scale);canvas.height=Math.ceil(img.height*scale)
+        const img=await withRenderTimeout(createImageBitmap(blob),15000,'IMAGE_DECODE_TIMEOUT')
+        const scale=Math.min(1,maxTarget/Math.max(1,img.width,img.height))
+        canvas.width=Math.max(1,Math.ceil(img.width*scale));canvas.height=Math.max(1,Math.ceil(img.height*scale))
         g.fillStyle='white';g.fillRect(0,0,canvas.width,canvas.height)
         g.drawImage(img,0,0,canvas.width,canvas.height);img.close()
       }
+      if(!isCanvasUsable(canvas))throw Error('CANVAS_EMPTY_OR_LOST')
       const entry={width:canvas.width,height:canvas.height,maxTarget,lines:canvas.lines,source:canvas}
       if(!d.pages[i]?.edited){
         const prev=rasterCache.get(pageKey)
         if(!prev||(entry.maxTarget>=(prev.maxTarget||0))||(entry.lines!==undefined&&prev.lines===undefined)){
-          if(rasterCache.size>=96)rasterCache.delete(rasterCache.keys().next().value)
-          rasterCache.set(pageKey,entry)
+          setRasterCacheEntry(pageKey,entry)
         }
       }
       return entry
-    },signal,priority,{urgent,canRun})
+    },signal,priority,{urgent,canRun,onControl:ctrl=>{jobCtrl=ctrl}})
     if(!signal){
-      const rec={maxTarget,needPdfText,promise:workPromise}
+      const rec={maxTarget,needPdfText,promise:workPromise,promote:u=>jobCtrl?.promote?.(u)}
       inflightRasters.set(pageKey,rec)
       workPromise.finally(()=>{if(inflightRasters.get(pageKey)===rec)inflightRasters.delete(pageKey)}).catch(()=>{})
     }
-    return workPromise.then(entry=>cloneCachedCanvas(entry,maxTarget))
+    return workPromise.then(entry=>{
+      const cloned=cloneCachedCanvas(entry,maxTarget)
+      if(!cloned)throw Error('CANVAS_EVICTED')
+      return cloned
+    })
   }
   const png=canvas=>new Promise((ok,bad)=>canvas.toBlob(b=>b?ok(b):bad(Error('无法读取图片')),'image/png'))
   const jpegBlob=(canvas,quality=0.84)=>new Promise((ok,bad)=>canvas.toBlob(b=>b?ok(b):bad(Error('无法读取图片')),'image/jpeg',quality))
@@ -2358,7 +2628,7 @@ const Study=(()=>{
         u.scanning=p
         try{
           if(attempt>1){
-            rasterCache.delete(r.id+':'+d.id+':'+i)
+            deleteRasterCacheEntry(r.id+':'+d.id+':'+i)
           }
           const canvas=await raster(r,d,i,{maxTarget:attempt>1?1400:1800,priority:'low',needText:false})
           const result=await recognize(canvas,attempt>1?960:1280)
@@ -2970,7 +3240,8 @@ const Study=(()=>{
               window.addEventListener('pointermove',onMove);window.addEventListener('pointerup',onUp);window.addEventListener('pointercancel',onUp)
             })
           })
-        }catch{
+        }catch(err){
+          recordRenderDiag('docx-render-error',err,'docx')
           if(!docxWrap.isConnected)return
           docxWrap.remove()
           // Graceful fallback to structured text/figures if original DOCX cannot be parsed by docx-preview
@@ -3015,13 +3286,69 @@ const Study=(()=>{
       if(isMdSeamless)b.classList.add('isMdStream')
       else b.classList.remove('isMdStream')
       const observer=new IntersectionObserver(entries=>{
+        if(!b.isConnected){observer.disconnect();return}
         for(const entry of entries){
-          if(!entry.target.isConnected){observer.disconnect();return}
-          if(!entry.isIntersecting)continue
+          if(!entry.target.isConnected||!entry.isIntersecting)continue
           observer.unobserve(entry.target)
           renderPage(+entry.target.dataset.page,entry.target,true)
         }
-      },{root:b,rootMargin:'280px'})
+      },{root:b,rootMargin:'320px'})
+      const MAX_LIVE_READER_CANVASES=14
+      const recycleOffscreenCanvases=()=>{
+        if(!b.isConnected||!(d.visual||d.ext==='pptx'))return
+        const renderedSlots=[...b.querySelectorAll('.sectionPage[data-rendered="1"]')]
+        if(renderedSlots.length<=MAX_LIVE_READER_CANVASES)return
+        const br=b.getBoundingClientRect()
+        if(br.height<10)return
+        const keepTop=br.top-2200, keepBot=br.bottom+2200
+        let remaining=renderedSlots.length
+        for(const sl of renderedSlots){
+          if(remaining<=MAX_LIVE_READER_CANVASES)break
+          if(sl.classList.contains('isFocused'))continue
+          if(sl.querySelector('.boxSelSaved,.boxSelDraft,.flash,.isLoadingPaper,.tallPdfStack'))continue
+          const cvs=sl.querySelectorAll('.paper > canvas')
+          if(!cvs.length)continue
+          const sr=sl.getBoundingClientRect()
+          if(sr.bottom<keepTop||sr.top>keepBot){
+            const h=Math.round(sl.offsetHeight)
+            if(h>100)sl.style.minHeight=h+'px'
+            for(const cv of cvs)releaseCanvas(cv)
+            sl.replaceChildren()
+            delete sl.dataset.rendered
+            observer.observe(sl)
+            remaining--
+          }
+        }
+      }
+      const ensureVisibleSlots=()=>{
+        if(!b.isConnected)return
+        const br=b.getBoundingClientRect()
+        if(br.height<10||br.width<10)return
+        const topBound=br.top-360, botBound=br.bottom+360
+        for(const sl of b.querySelectorAll('.sectionPage[data-page]:not([data-rendered="1"])')){
+          const sr=sl.getBoundingClientRect()
+          if(sr.bottom>=topBound&&sr.top<=botBound){
+            observer.unobserve(sl)
+            renderPage(+sl.dataset.page,sl,true)
+          }
+        }
+      }
+      b._ensureVisibleSlots=ensureVisibleSlots
+      let sweepRaf=0, recycleTimer=null
+      const scheduleSlotCheck=()=>{
+        if(!sweepRaf)sweepRaf=requestAnimationFrame(()=>{sweepRaf=0;ensureVisibleSlots()})
+        if(recycleTimer)clearTimeout(recycleTimer)
+        recycleTimer=setTimeout(()=>{recycleTimer=null;recycleOffscreenCanvases()},260)
+      }
+      b.addEventListener('scroll',scheduleSlotCheck,{passive:true})
+      if(typeof ResizeObserver==='function'){
+        const bodyRo=new ResizeObserver(()=>{
+          if(!b.isConnected){bodyRo.disconnect();return}
+          scheduleSlotCheck()
+        })
+        bodyRo.observe(b)
+      }
+      requestAnimationFrame(()=>requestAnimationFrame(ensureVisibleSlots))
       let hiddenBlanks=0, focusSlot=null
       const nearSlots=[]
       const focusPos=Math.max(0,curPageList.indexOf(focusIdx))
@@ -3622,6 +3949,14 @@ const Study=(()=>{
             container.style.minHeight=''
             paper.classList.remove('isLoadingPaper')
             liveCanvas=canvas
+            canvas.addEventListener('contextlost',ev=>{
+              ev.preventDefault()
+              if(!paper.isConnected)return
+              recordRenderDiag('canvas-context-lost','contextlost',d.ext)
+              deleteRasterCacheEntry(r.id+':'+d.id+':'+i)
+              liveCanvas=null
+              setTimeout(()=>{if(paper.isConnected&&!liveCanvas)tryRenderVisual(false)},60)
+            },{once:true})
             paper.replaceChildren(canvas)
             if(needHighlights){
               const layer=box('sheetText')
@@ -3647,9 +3982,11 @@ const Study=(()=>{
             draw()
           }).catch(err=>{
             if(!paper.isConnected)return
-            if(err?.message==='STALE_RENDER'){setTimeout(()=>{if(paper.isConnected&&!liveCanvas)tryRenderVisual(retryLowRes)},20);return}
+            if(err?.message==='STALE_RENDER'||err?.message==='CANVAS_EVICTED'){setTimeout(()=>{if(paper.isConnected&&!liveCanvas)tryRenderVisual(retryLowRes)},20);return}
+            recordRenderDiag(retryLowRes?'slide-render-fallback':'slide-render-retry',err,d.ext)
             if(!retryLowRes&&err?.message!=='MISSING_BLOB'&&d.ext==='pdf'){
               evictDocPdfProxy(r,d)
+              if(err?.code==='RENDER_TIMEOUT')resetSharedPdfWorker()
               tryRenderVisual(true)
               return
             }
@@ -7423,16 +7760,26 @@ const Study=(()=>{
       const cropKey=r.id+':'+srcDoc.id+':'+ref.i+':'+cropSig
       if(!srcPage?.edited&&figureCropCache.has(cropKey)){
         const hit=figureCropCache.get(cropKey)
-        figureCropCache.delete(cropKey);figureCropCache.set(cropKey,hit)
-        if(hit.allSolution){onAllSolution?.();return}
-        const outCv=el('canvas',hit.wasSubCropped?'bankFigCanvas isCropped':'bankFigCanvas')
-        outCv.width=hit.width;outCv.height=hit.height
-        outCv.getContext('2d').drawImage(hit.source,0,0)
-        outCv.title='点击放大查看原图'
-        outCv.onclick=()=>openFigureLightbox(outCv,labelTitle||caption(r.study,ref),()=>go(r,ref))
-        if(hit.solCropped)onCropped?.()
-        targetEl.replaceChildren(outCv)
-        return
+        if(hit.allSolution){
+          figureCropCache.delete(cropKey);figureCropCache.set(cropKey,hit)
+          onAllSolution?.();return
+        }
+        if(isCanvasUsable(hit.source)){
+          figureCropCache.delete(cropKey);figureCropCache.set(cropKey,hit)
+          const outCv=el('canvas',hit.wasSubCropped?'bankFigCanvas isCropped':'bankFigCanvas')
+          outCv.width=hit.width;outCv.height=hit.height
+          const octx=outCv.getContext('2d')
+          if(octx&&!octx.isContextLost?.()){
+            octx.drawImage(hit.source,0,0)
+            outCv.title='点击放大查看原图'
+            outCv.onclick=()=>openFigureLightbox(outCv,labelTitle||caption(r.study,ref),()=>go(r,ref))
+            if(hit.solCropped)onCropped?.()
+            targetEl.replaceChildren(outCv)
+            return
+          }
+          releaseCanvas(outCv)
+        }
+        deleteFigureCropEntry(cropKey)
       }
       raster(r,srcDoc,ref.i,{maxTarget:1360,priority:'high',needText:!hasExplicitBox}).then(async cv=>{
         if(!targetEl.isConnected)return
@@ -7466,8 +7813,7 @@ const Study=(()=>{
           const crop=L.findSolutionCropRatio(getCanvasLines(srcPage,cv),cv.height,item)
           if(crop.allSolution){
             if(!srcPage?.edited){
-              if(figureCropCache.size>=120)figureCropCache.delete(figureCropCache.keys().next().value)
-              figureCropCache.set(cropKey,{allSolution:true})
+              setFigureCropEntry(cropKey,{allSolution:true})
             }
             onAllSolution?.();return
           }
@@ -7516,9 +7862,11 @@ const Study=(()=>{
         if(!srcPage?.edited&&outCv.width>0&&outCv.height>0){
           const snap=el('canvas')
           snap.width=outCv.width;snap.height=outCv.height
-          snap.getContext('2d').drawImage(outCv,0,0)
-          if(figureCropCache.size>=120)figureCropCache.delete(figureCropCache.keys().next().value)
-          figureCropCache.set(cropKey,{width:outCv.width,height:outCv.height,wasSubCropped,solCropped,source:snap})
+          const sctx=snap.getContext('2d',{willReadFrequently:true})
+          if(sctx){
+            sctx.drawImage(outCv,0,0)
+            setFigureCropEntry(cropKey,{width:outCv.width,height:outCv.height,wasSubCropped,solCropped,source:snap})
+          }
         }
         if(!targetEl.isConnected)return
         outCv.className=wasSubCropped?'bankFigCanvas isCropped':'bankFigCanvas'
@@ -11407,7 +11755,14 @@ const Study=(()=>{
     return groups
   }
 
+  if(typeof window!=='undefined'){
+    window.addEventListener('forklearn-gpu-reset',ev=>{
+      recoverVisibleSlidesAfterGpuReset(ev?.detail?.reason||'gpu-reset')
+    })
+  }
+
   return {create,demo,loadDemo,init,switchTo,welcome,panel,remember,prepare,link,message,highlight,cleanup,validate,
+    getRenderDiagnostics,recoverVisibleSlidesAfterGpuReset,
     addNote:note,removeNote,bookmarksOf,chapterMaterialBookmarks,canReusePanel,syncNavInPlace,bindScrollSync,suppressScrollSync,
     syncBranchPage,resolveBranchPageRef,chapterEmptyCard,viewSection,isOutlineReady,openCoursePractice,
     sectionCode:(r,secOrIdx)=>L.formatSectionCode(r?.study?.sections||[],r?.study?.docs||[],secOrIdx),

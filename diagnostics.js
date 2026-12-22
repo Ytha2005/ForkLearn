@@ -118,6 +118,22 @@ function buildSanitizedDiagnostics({dataDir='',appVersion='0.4.0',officeEngine=n
       }
     }
   }
+  const safeRenderStats=clientInfo?.renderStats&&typeof clientInfo.renderStats==='object'?{
+    rasterCacheCount:Number(clientInfo.renderStats.rasterCacheCount)||0,
+    rasterCacheMB:Number.isFinite(Number(clientInfo.renderStats.rasterCacheMB))?Number(clientInfo.renderStats.rasterCacheMB):0,
+    officeCacheCount:Number(clientInfo.renderStats.officeCacheCount)||0,
+    figureCacheCount:Number(clientInfo.renderStats.figureCacheCount)||0,
+    pdfPoolCount:Number(clientInfo.renderStats.pdfPoolCount)||0,
+    fileBlobCacheMB:Number.isFinite(Number(clientInfo.renderStats.fileBlobCacheMB))?Number(clientInfo.renderStats.fileBlobCacheMB):0,
+    activeRasters:Number(clientInfo.renderStats.activeRasters)||0,
+    gpuResets:Number(clientInfo.renderStats.gpuResets)||0
+  }:null
+  const safeRenderErrors=Array.isArray(clientInfo?.recentRenderErrors)?clientInfo.recentRenderErrors.slice(-30).map(ev=>({
+    ts:String(ev?.ts||'').slice(0,32),
+    kind:String(ev?.kind||'').slice(0,32),
+    code:sanitizeLogLine(String(ev?.code||'')).slice(0,90),
+    ext:String(ev?.ext||'').replace(/[^a-z0-9]/gi,'').slice(0,12)
+  })):[]
   const safeClient=clientInfo&&typeof clientInfo==='object'?{
     theme:String(clientInfo.theme||'').slice(0,24),
     topicCount:Number(clientInfo.topicCount)||0,
@@ -129,7 +145,9 @@ function buildSanitizedDiagnostics({dataDir='',appVersion='0.4.0',officeEngine=n
       input:Number(clientInfo.usageSummary.input)||0,
       output:Number(clientInfo.usageSummary.output)||0,
       cached:Number(clientInfo.usageSummary.cached)||0
-    }:null
+    }:null,
+    ...(safeRenderStats?{renderStats:safeRenderStats}:{}),
+    ...(safeRenderErrors.length?{recentRenderErrors:safeRenderErrors}:{})
   }:null
 
   let recentLog=[]

@@ -288,3 +288,60 @@ test('modal() 严格重置共享 #ok 按钮显隐与提交守卫，防止「导�
   const syncBlock=studySrc.slice(studySrc.indexOf('const syncFooter=()=>{'),studySrc.indexOf('const drawTab=()=>{'))
   assert.match(syncBlock,/foot\.hidden=tab==='file'/,'导入本地文件标签页应整栏隐藏空白 footer 而非只留孤立取消键')
 })
+
+test('课件防白屏与渲染韧性：/pdf/iccs 路由、脱敏渲染诊断、共享 PDFWorker、显存回收、防死锁与 GPU 自愈',async t=>{
+  const {createServer}=require('../server')
+  const {buildSanitizedDiagnostics}=require('../diagnostics')
+  const dir=tmp(t)
+
+  // 1. /pdf/iccs/*.icc served cleanly & traversal blocked
+  const s=createServer(async()=>({answer:'ok'}),undefined,undefined,{backupDir:dir})
+  await new Promise((ok,no)=>s.on('error',no).listen(0,'127.0.0.1',ok))
+  t.after(()=>s.close())
+  const base='http://127.0.0.1:'+s.address().port
+  const iccRes=await fetch(base+'/pdf/iccs/CGATS001Compat-v2-micro.icc')
+  assert.equal(iccRes.status,200)
+  assert.ok((await iccRes.arrayBuffer()).byteLength>1000)
+  assert.equal((await fetch(base+'/pdf/iccs/../package.json')).status,404)
+
+  // 2. Sanitized render diagnostics preserves stats & strips sensitive paths/keys
+  const diag=buildSanitizedDiagnostics({
+    dataDir:dir,
+    appVersion:'1.0.2',
+    clientInfo:{
+      theme:'light',
+      topicCount:2,
+      nodeCount:42,
+      renderStats:{rasterCacheCount:12,rasterCacheMB:34.5,officeCacheCount:3,figureCacheCount:4,pdfPoolCount:2,fileBlobCacheMB:18.2,activeRasters:0,gpuResets:1},
+      recentRenderErrors:[
+        {ts:'2026-12-22T10:00:00.000Z',kind:'pdf-render-timeout',code:'err C:\\Users\\Alice\\secret.pdf sk-secret12345678',ext:'pdf'}
+      ]
+    }
+  })
+  assert.equal(diag.report.client.renderStats.rasterCacheCount,12)
+  assert.equal(diag.report.client.renderStats.gpuResets,1)
+  assert.equal(diag.report.client.recentRenderErrors.length,1)
+  assert.ok(!diag.text.includes('Alice'),'渲染错误诊断不得泄露本机用户名')
+  assert.ok(!diag.text.includes('sk-secret12345678'),'渲染错误诊断不得泄露密钥')
+
+  // 3. Source invariants across web/study.js, office-convert.js, and desktop/main.js
+  const studySrc=fs.readFileSync(join(__dirname,'../web/study.js'),'utf8')
+  assert.match(studySrc,/getSharedPdfWorker/,'应复用单个共享 PDFWorker 避免多份 PDF 派生十余个 Worker 吃爆内存')
+  assert.match(studySrc,/willReadFrequently:true/,'rasterCache 离屏缓存应使用 CPU SkBitmap 避免占满 GPU 显存及丢上下文变白屏')
+  assert.match(studySrc,/MAX_RASTER_CACHE_BYTES=88\*1024\*1024/,'rasterCache 应严格按字节上限淘汰并释放 canvas')
+  assert.match(studySrc,/withRenderTimeout\(/,'PDF/PPTX 渲染必须有超时熔断防止 activeRasters 永久死锁')
+  assert.match(studySrc,/inflight\.promote\?\.\(urgent\)/,'前台高优渲染命中低优排队任务时必须即时提权')
+  assert.match(studySrc,/recycleOffscreenCanvases/,'连续阅读模式必须回收视口外远端 canvas 防止长教材 OOM')
+  assert.match(studySrc,/ensureVisibleSlots/,'必须具备滚动/首帧可见槽位兜底扫描防止 IntersectionObserver 漏触发留白')
+  assert.match(studySrc,/contextlost/,'活体 canvas 必须监听 contextlost 自动重建')
+  assert.match(studySrc,/forklearn-gpu-reset/,'必须监听 GPU 进程重启事件自动重绘可见课件')
+  assert.match(studySrc,/new Blob\(\[bytes\]/,'导入本地文件应固化为独立 Blob 防止 Windows 临时压缩包句柄失效')
+
+  const ocSrc=fs.readFileSync(join(__dirname,'../office-convert.js'),'utf8')
+  assert.match(ocSrc,/withWinComLock/,'Windows Office/WPS COM 转换必须按组串行防互相 Quit 杀进程')
+  assert.match(ocSrc,/\$hadOpen/,'Windows COM 仅在无原有打开文档时才退出 Office 进程')
+
+  const mainSrc=fs.readFileSync(join(__dirname,'../desktop/main.js'),'utf8')
+  assert.match(mainSrc,/render-process-gone/,'Electron 主进程必须监听渲染进程崩溃并自动恢复')
+  assert.match(mainSrc,/child-process-gone/,'Electron 主进程必须监听 GPU 进程重启并通知前端重绘课件')
+})

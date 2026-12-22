@@ -2817,13 +2817,16 @@ async function exportDiagnosticsFile() {
     const ux=window.ForkLearnUX
     const est=await ux?.getStorageEstimate?.()
     const stats=ux?.getUsageStats?.()
+    const renderDiag=Study.getRenderDiagnostics?.()||null
     const clientInfo={
       theme:ux?.getThemeMode?.()||'system',
       topicCount:nodes.filter(n=>!n.parent&&n.study&&!n.archived).length,
       nodeCount:nodes.length,
       storageUsageMB:est?.usageMB??null,
       storageQuotaMB:est?.quotaMB??null,
-      usageSummary:stats?.total||null
+      usageSummary:stats?.total||null,
+      ...(renderDiag?.renderStats?{renderStats:renderDiag.renderStats}:{}),
+      ...(renderDiag?.recentRenderErrors?.length?{recentRenderErrors:renderDiag.recentRenderErrors}:{})
     }
     const res=await api('diagnostics','api',JSON.stringify(clientInfo))
     const stamp=new Date().toISOString().slice(0,10).replace(/-/g,'')

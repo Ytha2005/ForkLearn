@@ -196,30 +196,48 @@ function runLibreOfficePdf(sofficeBin,inputPath,outDir,timeoutMs=90000,profileDi
   })
 }
 
+const winComLocks={ppt:Promise.resolve(),word:Promise.resolve()}
+function withWinComLock(group,fn) {
+  const key=group==='ppt'?'ppt':'word'
+  const next=winComLocks[key].then(fn,fn)
+  winComLocks[key]=next.catch(()=>{})
+  return next
+}
+
 function runWindowsComPdf(inputPath,outPdfPath,ext,timeoutMs=90000) {
-  return new Promise((resolve,reject)=>{
-    const isPpt=['ppt','pptx','pptm','pps','ppsx','odp'].includes(ext)
+  const isPpt=['ppt','pptx','pptm','pps','ppsx','odp'].includes(ext)
+  return withWinComLock(isPpt?'ppt':'word',()=>new Promise((resolve,reject)=>{
     const script=isPpt?[
       '$ErrorActionPreference = "Stop"',
       '$app = $null',
       'foreach ($prog in @("PowerPoint.Application","KWPP.Application")) { try { $app = New-Object -ComObject $prog; break } catch {} }',
       'if (-not $app) { throw "NO_COM_PPT" }',
+      '$hadOpen = $false',
+      'try { $hadOpen = ($app.Presentations.Count -gt 0) } catch {}',
+      '$pres = $null',
       'try {',
       '  $pres = $app.Presentations.Open($env:FL_IN, $true, $false, $false)',
       '  $pres.SaveAs($env:FL_OUT, 32)',
-      '  $pres.Close()',
-      '} finally { try { $app.Quit() } catch {} }'
+      '} finally {',
+      '  try { if ($pres) { $pres.Close() } } catch {}',
+      '  try { if (-not $hadOpen -and $app.Presentations.Count -eq 0) { $app.Quit() } } catch {}',
+      '}'
     ].join('\n'):[
       '$ErrorActionPreference = "Stop"',
       '$app = $null',
       'foreach ($prog in @("Word.Application","KWPS.Application")) { try { $app = New-Object -ComObject $prog; break } catch {} }',
       'if (-not $app) { throw "NO_COM_WORD" }',
-      '$app.Visible = $false',
+      '$hadOpen = $false',
+      'try { $hadOpen = ($app.Documents.Count -gt 0) } catch {}',
+      'try { if (-not $hadOpen) { $app.Visible = $false } } catch {}',
+      '$doc = $null',
       'try {',
       '  $doc = $app.Documents.Open($env:FL_IN, $false, $true)',
       '  $doc.ExportAsFixedFormat($env:FL_OUT, 17)',
-      '  $doc.Close($false)',
-      '} finally { try { $app.Quit($false) } catch {} }'
+      '} finally {',
+      '  try { if ($doc) { $doc.Close($false) } } catch {}',
+      '  try { if (-not $hadOpen -and $app.Documents.Count -eq 0) { $app.Quit($false) } } catch {}',
+      '}'
     ].join('\n')
     execFile('powershell.exe',['-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{
       timeout:timeoutMs,
@@ -232,7 +250,7 @@ function runWindowsComPdf(inputPath,outPdfPath,ext,timeoutMs=90000) {
       }
       reject(Error('Windows Office/WPS 转换失败：'+String(stderr||err?.message||'未检测到 Office/WPS').slice(0,180)))
     })
-  })
+  }))
 }
 
 const inflight=new Map()

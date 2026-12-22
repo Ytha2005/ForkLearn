@@ -217,7 +217,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(),{approvalTi
         return res.end(body)
       }catch{return json(404,{})}
     }
-    if(req.method==='GET' && !req.url.includes('..') && /^\/pdf\/(?:build\/pdf(?:\.worker\.min)?\.mjs|cmaps\/[\w.-]+\.bcmap|standard_fonts\/[\w.-]+\.(?:pfb|ttf)|wasm\/[\w.-]+\.(?:wasm|m?js))$/.test(req.url)){
+    if(req.method==='GET' && !req.url.includes('..') && /^\/pdf\/(?:build\/pdf(?:\.worker\.min)?\.mjs|cmaps\/[\w.-]+\.bcmap|iccs\/[\w.-]+\.icc|standard_fonts\/[\w.-]+\.(?:pfb|ttf)|wasm\/[\w.-]+\.(?:wasm|m?js))$/.test(req.url)){
       try{
         const body=readFileSync(join(baseRoot,'node_modules/pdfjs-dist',req.url.slice(5)))
         const ct=req.url.endsWith('.wasm')?'application/wasm':/\.m?js$/.test(req.url)?'text/javascript':'application/octet-stream'

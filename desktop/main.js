@@ -32,7 +32,7 @@ if(process.env.FORKLEARN_APP_DATA) app.setPath('appData',process.env.FORKLEARN_A
 app.setPath('userData',join(app.getPath('appData'),'ForkLearn','shell'))
 const updatesDir=process.env.FORKLEARN_UPDATES_DIR||join(app.getPath('appData'),'ForkLearn','updates')
 
-let server=null, win=null, quitting=false, serverRestarts=0, vaultKeyHex=''
+let server=null, win=null, quitting=false, serverRestarts=0, vaultKeyHex='', renderRecoverTimes=[]
 let activeTarget=smoke
   ?{root:baseRoot,version:shellVersion,shellVersion,isHotPatched:false,rolledBackFrom:''}
   :prepareBootTarget({baseRoot,updatesDir,shellVersion})
@@ -215,6 +215,32 @@ function open() {
   win.webContents.on('will-navigate',(e,url)=>{if(!url.startsWith(origin+'/')){e.preventDefault();external(url)}})
   win.on('close',()=>{if(!smoke) try {writeFileSync(boundsFile(),JSON.stringify(win.getBounds()))} catch {}})
   win.webContents.on('did-fail-load',(_e,code,desc)=>{if(code!==-3) fail('页面加载失败：'+desc)})
+  // Recover cleanly from Chromium renderer OOM/crash instead of leaving a permanently white window
+  win.webContents.on('render-process-gone',(_e,details)=>{
+    if(quitting||smoke||details?.reason==='clean-exit') return
+    const now=Date.now()
+    renderRecoverTimes=renderRecoverTimes.filter(t=>now-t<60000)
+    if(renderRecoverTimes.length<2) {
+      renderRecoverTimes.push(now)
+      setTimeout(()=>{
+        if(!quitting&&win&&!win.isDestroyed()) win.loadURL(origin+'/')
+      },350)
+      return
+    }
+    dialog.showMessageBox(win,{
+      type:'warning',
+      title:'页面渲染中断',
+      message:'页面因系统内存紧张或渲染进程异常中断（'+(details?.reason||'crashed')+'）。',
+      detail:'您的课程资料与笔记已保存在本机，点击「重新载入」即可恢复。',
+      buttons:['重新载入','关闭'],
+      defaultId:0
+    }).then(res=>{
+      if(res.response===0&&!quitting&&win&&!win.isDestroyed()) {
+        renderRecoverTimes=[]
+        win.loadURL(origin+'/')
+      }
+    }).catch(()=>{})
+  })
   if(smoke) win.webContents.once('did-finish-load',check)
   win.loadURL(origin+'/')
 }
@@ -275,6 +301,13 @@ async function studyCheck(){
 
 if(!smoke&&!envPort&&!app.requestSingleInstanceLock()) app.quit()
 else {
+  app.on('child-process-gone',(_e,details)=>{
+    if(quitting||smoke||details?.type!=='GPU') return
+    if(win&&!win.isDestroyed()) {
+      const reason=JSON.stringify(String(details?.reason||'gpu-gone').slice(0,40))
+      win.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('forklearn-gpu-reset',{detail:{reason:${reason}}}))`).catch(()=>{})
+    }
+  })
   app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus()}})
   app.on('before-quit',()=>{quitting=true;server?.kill()})
   app.on('window-all-closed',()=>app.quit())
