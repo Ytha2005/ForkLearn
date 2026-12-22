@@ -50,7 +50,7 @@ const manifest={
     size:packed.size,
     sha256:packed.sha256,
     urls:[
-      `https://github.com/Ytha2005/forklearn/releases/download/v${version}/${patchFile}`
+      `https://github.com/Ytha2005/ForkLearn/releases/download/v${version}/${patchFile}`
     ]
   },
   fullDownloadUrl:'https://forklearn.ythqwq.xyz/#download'

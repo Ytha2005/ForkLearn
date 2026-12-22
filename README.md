@@ -12,15 +12,15 @@
 </p>
 
 <p>
-  <a href="https://github.com/Ytha2005/forklearn/releases/latest">
-    <img src="https://img.shields.io/github/v/release/Ytha2005/forklearn?style=flat-square&color=1f6f52&label=Release" alt="Release" />
+  <a href="https://github.com/Ytha2005/ForkLearn/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Ytha2005/ForkLearn?style=flat-square&color=1f6f52&label=Release" alt="Release" />
   </a>
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-1f2937?style=flat-square" alt="Platforms" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0-2563eb?style=flat-square" alt="License" />
   </a>
-  <a href="https://github.com/Ytha2005/forklearn/stargazers">
-    <img src="https://img.shields.io/github/stars/Ytha2005/forklearn?style=flat-square&color=d97706" alt="Stars" />
+  <a href="https://github.com/Ytha2005/ForkLearn/stargazers">
+    <img src="https://img.shields.io/github/stars/Ytha2005/ForkLearn?style=flat-square&color=d97706" alt="Stars" />
   </a>
   <a href="https://forklearn.ythqwq.xyz">
     <img src="https://img.shields.io/badge/Website-forklearn.ythqwq.xyz-0d9488?style=flat-square" alt="Website" />
@@ -28,13 +28,26 @@
 </p>
 
 <p>
-  <a href="https://forklearn.ythqwq.xyz/#download"><strong>官网下载</strong></a> ·
-  <a href="https://github.com/Ytha2005/forklearn/releases/latest">GitHub Releases</a> ·
   <a href="#核心特性">核心特性</a> ·
   <a href="#界面实拍">界面实拍</a> ·
   <a href="#下载安装">下载安装</a> ·
+  <a href="#模型与格式支持">模型与格式</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#问题反馈">问题反馈</a>
+</p>
+
+<p>
+  <a href="https://forklearn.ythqwq.xyz/#download">
+    <img src="https://img.shields.io/badge/官网高速下载-国内自动选路-1f6f52?style=for-the-badge" alt="官网高速下载" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/Ytha2005/ForkLearn/releases/download/v1.0.0/ForkLearn-1.0.0-mac-arm64.dmg">
+    <img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20.dmg-111827?style=for-the-badge&logo=apple&logoColor=white" alt="下载 macOS 版" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/Ytha2005/ForkLearn/releases/download/v1.0.0/ForkLearn-1.0.0-win-x64-setup.exe">
+    <img src="https://img.shields.io/badge/Windows-x64%20.exe-2563eb?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 版" />
+  </a>
 </p>
 
 <br />
@@ -125,8 +138,8 @@
 
 | 平台 | 安装包 | 下载地址 |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon) | `ForkLearn-1.0.0-mac-arm64.dmg` | [官网下载](https://forklearn.ythqwq.xyz/#download) · [GitHub Releases](https://github.com/Ytha2005/forklearn/releases/latest) |
-| **Windows** (x64) | `ForkLearn-1.0.0-win-x64-setup.exe` | [官网下载](https://forklearn.ythqwq.xyz/#download) · [GitHub Releases](https://github.com/Ytha2005/forklearn/releases/latest) |
+| **macOS** (Apple Silicon) | `ForkLearn-1.0.0-mac-arm64.dmg` | [官网下载](https://forklearn.ythqwq.xyz/#download) · [GitHub Releases](https://github.com/Ytha2005/ForkLearn/releases/latest) |
+| **Windows** (x64) | `ForkLearn-1.0.0-win-x64-setup.exe` | [官网下载](https://forklearn.ythqwq.xyz/#download) · [GitHub Releases](https://github.com/Ytha2005/ForkLearn/releases/latest) |
 
 > [!TIP]
 > - 桌面版内置**跨平台增量热更新**（常规更新仅需约 1.7 MB，自动校验 SHA-256 并在异常时回滚），可在「设置 → 关于」一键升级。
@@ -152,8 +165,8 @@
 需要 **Node.js 22.13+**。
 
 ```bash
-git clone https://github.com/Ytha2005/forklearn.git
-cd forklearn
+git clone https://github.com/Ytha2005/ForkLearn.git
+cd ForkLearn
 npm ci
 npm run desktop
 ```
@@ -190,7 +203,7 @@ npm run build:patch
 
 ## 问题反馈
 
-遇到问题或有功能建议，欢迎直接提交 [GitHub Issue](https://github.com/Ytha2005/forklearn/issues)，或联系反馈 QQ：**`69923396`**。
+遇到问题或有功能建议，欢迎直接提交 [GitHub Issue](https://github.com/Ytha2005/ForkLearn/issues)，或联系反馈 QQ：**`69923396`**。
 
 ## 开源协议
 

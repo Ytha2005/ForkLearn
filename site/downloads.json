@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "releaseDate": "2026-12-22",
-  "githubRepo": "Ytha2005/forklearn",
+  "githubRepo": "Ytha2005/ForkLearn",
   "files": {
     "macArm64": {
       "label": "macOS 版",
@@ -58,8 +58,8 @@
     {
       "id": "github",
       "name": "GitHub Releases",
-      "baseUrl": "https://github.com/Ytha2005/forklearn/releases/download/v1.0.0",
-      "releasePage": "https://github.com/Ytha2005/forklearn/releases/latest",
+      "baseUrl": "https://github.com/Ytha2005/ForkLearn/releases/download/v1.0.0",
+      "releasePage": "https://github.com/Ytha2005/ForkLearn/releases/latest",
       "ready": true
     },
     {

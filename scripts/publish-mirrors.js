@@ -162,7 +162,7 @@ function buildUpdatedDownloadsJson(current,{version,releaseDate,artifacts,mirror
 
   const gh=next.channels?.find(c=>c.id==='github')
   if(gh){
-    gh.baseUrl=`https://github.com/${next.githubRepo||'Ytha2005/forklearn'}/releases/download/v${version}`
+    gh.baseUrl=`https://github.com/${next.githubRepo||'Ytha2005/ForkLearn'}/releases/download/v${version}`
   }
 
   const pan=next.channels?.find(c=>c.id==='pan')
@@ -173,7 +173,7 @@ function buildUpdatedDownloadsJson(current,{version,releaseDate,artifacts,mirror
   return next
 }
 
-function buildUpdatedManifest(currentManifest,{version,patchFile,mirrorUrls,githubRepo='Ytha2005/forklearn'}){
+function buildUpdatedManifest(currentManifest,{version,patchFile,mirrorUrls,githubRepo='Ytha2005/ForkLearn'}){
   const next=JSON.parse(JSON.stringify(currentManifest))
   const urls=[]
   for(const key of ['cnb','r2','obs']){

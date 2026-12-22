@@ -2956,7 +2956,7 @@ function usageDataPage() {
 
 function aboutPage() {
   const FEEDBACK_QQ='69923396'
-  const REPO_URL='https://github.com/Ytha2005/forklearn'
+  const REPO_URL='https://github.com/Ytha2005/ForkLearn'
   const copyQqBtn=button('copy','复制 QQ',async()=>{
     try {
       await navigator.clipboard.writeText(FEEDBACK_QQ)

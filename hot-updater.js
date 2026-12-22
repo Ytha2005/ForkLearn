@@ -16,7 +16,7 @@ const MAX_BOOT_ATTEMPTS=2
 
 const DEFAULT_MANIFEST_URLS=[
   'https://forklearn.ythqwq.xyz/update.json',
-  'https://github.com/Ytha2005/forklearn/releases/latest/download/update.json'
+  'https://github.com/Ytha2005/ForkLearn/releases/latest/download/update.json'
 ]
 const DEFAULT_FULL_DOWNLOAD_URL='https://forklearn.ythqwq.xyz/#download'
 
