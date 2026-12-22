@@ -2711,9 +2711,8 @@ function buildUnifiedApiKeyForm({submitLabel='保存',backLabel='',onBack=null,o
       const bVal=baseIn.value.trim()
       const wire=wireSel.value
       const preset=bVal?(/deepseek\.com/i.test(bVal)?'deepseek':'custom'):(wire==='anthropic'?'anthropic':'openai')
-      const payload=kVal
-        ?{action:'discover',platform,config:{key:kVal,preset,base:bVal,wireFormat:wire}}
-        :{action:'refresh',platform:keyStatus[platform]?.set?platform:initPlatform}
+      const pullPlatform=kVal?platform:(keyStatus[platform]?.set?platform:initPlatform)
+      const payload={action:'discover',platform:pullPlatform,config:{key:kVal,preset,base:bVal,wireFormat:wire}}
       const r=await api('keys','api',JSON.stringify(payload))
       if(r.models?.length) {
         if(!modelIn.value.trim()) modelIn.value=r.models.join(', ')

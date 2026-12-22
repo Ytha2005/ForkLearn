@@ -11,6 +11,7 @@ const {providers,keychain}=require('./providers')
 const {credentials}=require('./credentials')
 const {handleCodexBridge,handleClaudeBridge}=require('./codex-bridge')
 const {runDirectLLM}=require('./direct-llm')
+const {proxyFetch}=require('./proxy-fetch')
 const {createVaultStore}=require('./vault')
 const {saveBackupSnapshot,listBackupSnapshots,readBackupSnapshot,buildSanitizedDiagnostics}=require('./diagnostics')
 const {buildOfficeRenderPageHtml,OFFICE_RENDER_SCRIPT_JS}=require('./office-pdf')
@@ -70,7 +71,7 @@ function computeConcurrencyCaps(sys=readSystemStats()) {
   return {cpus,totalMemGB,freeMemGB,load1,loadRatio,underPressure,cliRecommended,cliHardCap,apiRecommended,apiHardCap}
 }
 
-function createServer(run=runCLI,sessions=library(),keys=providers(),{approvalTimeout=300000,batchCooldownMs=2000,trace=()=>{},creds=credentials(),workspaces=join(dataDir,'workspaces'),backupDir=dataDir,system=readSystemStats,models=(e,extra)=>listModels(e,undefined,undefined,undefined,undefined,undefined,extra),directLlm=(run===runCLI?runDirectLLM:null),directFetch=fetch,builtinOfficeRenderer=null,appVersion=APP_VERSION,shellVersion=SHELL_VERSION,baseRoot=BASE_ROOT,updatesDir=process.env.FORKLEARN_UPDATES_DIR||'',updateManifestUrls=null,onRestartForUpdate=null}={}) {
+function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{approvalTimeout=300000,batchCooldownMs=2000,trace=()=>{},creds=credentials(null,proxyFetch),workspaces=join(dataDir,'workspaces'),backupDir=dataDir,system=readSystemStats,models=(e,extra)=>listModels(e,undefined,undefined,undefined,undefined,undefined,extra),directLlm=(run===runCLI?runDirectLLM:null),directFetch=proxyFetch,builtinOfficeRenderer=null,appVersion=APP_VERSION,shellVersion=SHELL_VERSION,baseRoot=BASE_ROOT,updatesDir=process.env.FORKLEARN_UPDATES_DIR||'',updateManifestUrls=null,onRestartForUpdate=null}={}) {
   if(process.platform==='darwin') {
     try {
       mkdirSync(workspaces,{recursive:true})
@@ -266,7 +267,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(),{approvalTi
         bridgeRaw+=chunk
         if(bridgeRaw.length>16*1024*1024) return json(413,{error:{message:'Body too large'}})
       }
-      return await handleCodexBridge(req,res,{upstream:up,rawBody:bridgeRaw,trace,noTools})
+      return await handleCodexBridge(req,res,{upstream:up,rawBody:bridgeRaw,sendFetch:directFetch,trace,noTools})
     }
     if(req.url.startsWith('/internal/claude-bridge/v1/messages/count_tokens')) {
       const up=creds.bridgeUpstream?.('anthropic')
@@ -291,7 +292,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(),{approvalTi
         bridgeRaw+=chunk
         if(bridgeRaw.length>16*1024*1024) return json(413,{error:{message:'Body too large'}})
       }
-      return await handleClaudeBridge(req,res,{upstream:up,rawBody:bridgeRaw,trace})
+      return await handleClaudeBridge(req,res,{upstream:up,rawBody:bridgeRaw,sendFetch:directFetch,trace})
     }
     const engine=req.headers['x-forklearn-agent']
     if(req.headers.origin!=='http://'+host||(!Object.hasOwn(agents,engine)&&engine!=='api')) return json(403,{error:'请刷新 ForkLearn 页面'})
@@ -1140,8 +1141,8 @@ if(require.main===module) {
     const onRestartForUpdate=typeof process.send==='function'
       ?(version)=>{try{process.send({type:'relaunch-for-update',version})}catch{}}
       :null
-    createServer(runCLI,library(),providers(fetch,apiStore),{
-      creds:credentials(platformStore),
+    createServer(runCLI,library(),providers(proxyFetch,apiStore),{
+      creds:credentials(platformStore,proxyFetch),
       trace,
       builtinOfficeRenderer,
       onRestartForUpdate

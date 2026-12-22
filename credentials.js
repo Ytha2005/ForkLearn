@@ -76,8 +76,27 @@ const listEndpoints={deepseek:'https://api.deepseek.com/models',moonshot:'https:
 function stripEndpointTail(raw='') {
   return String(raw||'').trim().replace(/\/+$/,'').replace(/\/(?:chat\/completions|responses|messages|models)$/i,'').replace(/\/+$/,'')
 }
+function isCloudflareChallenge(res,text='') {
+  const cfMit=String(res?.headers?.get?.('cf-mitigated')||'').toLowerCase()
+  if(cfMit.includes('challenge')) return true
+  const ct=String(res?.headers?.get?.('content-type')||'').toLowerCase()
+  if((res?.status===403||res?.status===503)&&ct.includes('text/html')) {
+    if(/(?:just a moment|attention required|cf-chl-|challenge-platform|cloudflare)/i.test(text)) return true
+  }
+  return false
+}
+function formatDiscoverNetError(err) {
+  const code=String(err?.cause?.code||err?.code||'').toUpperCase()
+  const name=String(err?.name||'')
+  if(name==='TimeoutError'||name==='AbortError'||code==='ETIMEDOUT'||code==='UND_ERR_CONNECT_TIMEOUT') {
+    return '连接模型列表接口超时（请检查网络、系统代理或接口地址）'
+  }
+  if(code) return '连不上模型列表接口（'+code+'，请检查网络、系统代理或接口地址）'
+  return '连不上模型列表接口'
+}
 async function discover(platform,{key,preset,base,wireFormat},send=fetch) {
-  const bearer={authorization:'Bearer '+key}, anthropic={'x-api-key':key,'anthropic-version':'2023-06-01'}
+  const common={accept:'application/json','user-agent':'ForkLearn/1.0'}
+  const bearer={...common,authorization:'Bearer '+key}, anthropic={...common,'x-api-key':key,'anthropic-version':'2023-06-01'}
   const tries=[], seenTry=new Set()
   const addTry=(url,headers)=>{
     const k=url+'|'+(headers.authorization?'b':'a')
@@ -101,26 +120,40 @@ async function discover(platform,{key,preset,base,wireFormat},send=fetch) {
     const root=stripEndpointTail(base||(preset==='deepseek'||platform==='deepseek'?'https://api.deepseek.com':'https://api.openai.com/v1'))
     if(preset==='deepseek'||platform==='deepseek') addTry(listEndpoints.deepseek,bearer)
     const bare=root.replace(/\/anthropic$/i,'')
-    addTry(bare+'/models',bearer)
-    if(!/(?:\/v\d+(?:alpha|beta)?|\/openai|\/compatible-mode\/v\d+|\/api\/paas\/v\d+|\/api\/v\d+)$/i.test(bare)) {
+    const hasVer=/(?:\/v\d+(?:alpha|beta)?|\/compatible-mode\/v\d+|\/api\/paas\/v\d+|\/api\/v\d+)$/i.test(bare)
+    if(hasVer) {
+      addTry(bare+'/models',bearer)
+    } else if(/\/openai$/i.test(bare)) {
+      addTry(bare+'/models',bearer)
       addTry(bare+'/v1/models',bearer)
+    } else {
+      addTry(bare+'/v1/models',bearer)
+      addTry(bare+'/models',bearer)
     }
-    addTry(bare+'/models',anthropic)
     addTry(bare+'/v1/models',anthropic)
+    addTry(bare+'/models',anthropic)
   }
   let problem
   for(const [url,headers] of tries) {
     try {
-      const res=await send(url,{headers,redirect:'error',signal:AbortSignal.timeout(15000)})
-      if(res.status===401||res.status===403) {problem='API Key 无效或没有权限（'+res.status+'）';continue}
-      if(!res.ok) {problem=problem||'模型列表接口返回 '+res.status;continue}
+      const res=await send(url,{headers,redirect:'follow',signal:AbortSignal.timeout(15000)})
+      if(res.status===401||res.status===403||res.status===503) {
+        const txt=await res.text().catch(()=>'')
+        if(isCloudflareChallenge(res,txt)) {
+          problem='目标中转站触发了 Cloudflare 安全验证（'+res.status+'），请开启系统代理/切换节点，或改用中转站直连/优化端点'
+          break
+        }
+        if(res.status===401||res.status===403) {problem='API Key 无效或没有权限（'+res.status+'）';continue}
+        problem=problem||'模型列表接口返回 '+res.status;continue
+      }
+      if(!res.ok) {try{await res.body?.cancel?.()}catch{};problem=problem||'模型列表接口返回 '+res.status;continue}
       const body=await res.json()
       const arr=Array.isArray(body)?body:(body.data||body.models||[])
       const ids=arr.map(m=>typeof m==='string'?m:m?.id||m?.name)
         .filter(id=>typeof id==='string').map(id=>id.replace(/^models\//,'')).filter(id=>/^[\w.:/@+-]{1,140}$/.test(id))
       if(ids.length) return [...new Set(ids)].sort()
       problem=problem||'服务商没有返回模型'
-    } catch {problem=problem||'连不上模型列表接口'}
+    } catch(err) {problem=problem||formatDiscoverNetError(err)}
   }
   throw Error(problem||'没有找到模型列表接口')
 }
@@ -189,12 +222,16 @@ function credentials(store=null,send=fetch) {
     async discover(platform,input={}) {
       if(!platforms[platform]) throw Error('未知服务商')
       const saved=keys[platform]
-      const key=typeof input.key==='string'&&input.key.trim()?input.key.trim():saved?.key
+      const hasKeyInput=typeof input.key==='string'&&Boolean(input.key.trim())
+      const key=hasKeyInput?input.key.trim():saved?.key
       if(!key) throw Error('请先填写 API Key')
       const official={openai:'openai',anthropic:'anthropic',deepseek:'deepseek'}[platform]
-      const preset=input.key?input.preset||official:saved?.preset||official
-      const wireFormat=input.key?(input.wireFormat||''):(saved?.wireFormat||'')
-      let base=input.key?input.base||(preset==='custom'||(platform==='deepseek'&&preset==='deepseek')?'':(platform==='openai'&&preset==='deepseek'?'https://api.deepseek.com/v1':presets[preset]?.base||'')):saved?.base||''
+      const hasFormOverride=hasKeyInput||input.base!==undefined||input.preset!==undefined||input.wireFormat!==undefined
+      const preset=hasFormOverride?(input.preset||official):(saved?.preset||official)
+      const wireFormat=hasFormOverride?(input.wireFormat||''):(saved?.wireFormat||'')
+      let base=hasFormOverride
+        ?(input.base||(preset==='custom'||(platform==='deepseek'&&preset==='deepseek')?'':(platform==='openai'&&preset==='deepseek'?'https://api.deepseek.com/v1':presets[preset]?.base||'')))
+        :(saved?.base||'')
       if(base) base=check(platform,{key,preset,base,wireFormat,models:'placeholder'}).base
       return discover(platform,{key,preset,base,wireFormat},send)
     },
@@ -202,12 +239,16 @@ function credentials(store=null,send=fetch) {
     async verifyVision(platform,input={}) {
       if(!platforms[platform]) throw Error('未知服务商')
       const saved=keys[platform]
-      const key=typeof input.key==='string'&&input.key.trim()?input.key.trim():saved?.key
+      const hasKeyInput=typeof input.key==='string'&&Boolean(input.key.trim())
+      const key=hasKeyInput?input.key.trim():saved?.key
       if(!key) throw Error('请先填写 API Key')
       const official={openai:'openai',anthropic:'anthropic',deepseek:'deepseek'}[platform]
-      const preset=input.key?input.preset||official:saved?.preset||official
-      const wireFormat=input.key?(input.wireFormat||''):(saved?.wireFormat||'')
-      let base=input.key?input.base||(preset==='custom'||(platform==='deepseek'&&preset==='deepseek')?'':(platform==='openai'&&preset==='deepseek'?'https://api.deepseek.com/v1':presets[preset]?.base||'')):saved?.base||''
+      const hasFormOverride=hasKeyInput||input.base!==undefined||input.preset!==undefined||input.wireFormat!==undefined
+      const preset=hasFormOverride?(input.preset||official):(saved?.preset||official)
+      const wireFormat=hasFormOverride?(input.wireFormat||''):(saved?.wireFormat||'')
+      let base=hasFormOverride
+        ?(input.base||(preset==='custom'||(platform==='deepseek'&&preset==='deepseek')?'':(platform==='openai'&&preset==='deepseek'?'https://api.deepseek.com/v1':presets[preset]?.base||'')))
+        :(saved?.base||'')
       if(base) base=check(platform,{key,preset,base,wireFormat,models:'placeholder'}).base
       const rawModels=(Array.isArray(input.models)?input.models:String(input.models||'').split(/[\s,，]+/)).map(m=>String(m).trim()).filter(Boolean)
       let model=(typeof input.model==='string'&&input.model.trim())||rawModels[0]||saved?.models?.[0]||''

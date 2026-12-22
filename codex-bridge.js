@@ -590,6 +590,9 @@ function parseRetryAfterMs(res,fallbackMs) {
 
 async function fetchWithRelayFallback({endpoint,headers,payload,wireFormat,upstream,signal,sendFetch=fetch,retryBaseMs=1500,maxRetries=4,headerTimeoutMs=45000}) {
   let activeHeaders={...headers}
+  if(!Object.keys(activeHeaders).some(k=>k.toLowerCase()==='user-agent')) {
+    activeHeaders['User-Agent']='ForkLearn/1.0'
+  }
   let activePayload={...payload}
   const authSig=upstreamAuthSig(upstream)
   const isKnownValidKey=!!(authSig&&verifiedUpstreamKeys.has(authSig))

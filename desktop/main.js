@@ -17,6 +17,7 @@ const baseRoot=existsSync(join(__dirname,'server.js'))?__dirname:join(__dirname,
 const shellVersion=(()=>{try{return JSON.parse(readFileSync(join(baseRoot,'package.json'),'utf8')).version||'1.0.0'}catch{return '1.0.0'}})()
 const {initDesktopVaultKey}=require(join(baseRoot,'vault.js'))
 const {renderOfficeToPdfInElectron}=require(join(baseRoot,'office-pdf.js'))
+const proxyFetch=existsSync(join(baseRoot,'proxy-fetch.js'))?require(join(baseRoot,'proxy-fetch.js')).proxyFetch:fetch
 const {
   DEFAULT_MANIFEST_URLS,
   prepareBootTarget,
@@ -66,6 +67,7 @@ function start(attempt=0) {
         ...process.env,
         PORT:String(port),
         ELECTRON_RUN_AS_NODE:'1',
+        NODE_USE_ENV_PROXY:'1',
         FORKLEARN_BASE_ROOT:baseRoot,
         FORKLEARN_ACTIVE_ROOT:target.root,
         FORKLEARN_SHELL_VERSION:shellVersion,
@@ -168,6 +170,7 @@ function setupHotUpdater() {
         shellVersion,
         updatesDir,
         manifestUrls,
+        fetchImpl:proxyFetch,
         allowLocalHttp
       })
       if(!info.available||quitting||!win||win.isDestroyed()) return
@@ -182,7 +185,7 @@ function setupHotUpdater() {
           defaultId:0
         })
         if(res.response===0) {
-          await downloadAndInstallHotUpdate({checkResult:info,updatesDir,shellVersion,allowLocalHttp})
+          await downloadAndInstallHotUpdate({checkResult:info,updatesDir,shellVersion,fetchImpl:proxyFetch,allowLocalHttp})
           relaunchForUpdate()
         }
       } else if(info.mode==='full') {

@@ -1,6 +1,6 @@
 {
   "name": "forklearn",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Local-first AI study and branching dialogue desktop app",
   "author": "Tianhao Yang <yth_yth@126.com>",
   "license": "PolyForm-Noncommercial-1.0.0",
@@ -14,6 +14,7 @@
     "build:patch": "node scripts/build-patch.js",
     "release:check": "node scripts/publish-mirrors.js --check",
     "release:mirrors": "node scripts/publish-mirrors.js",
+    "stats": "node scripts/view-stats.js",
     "prestart": "npm run build",
     "desktop": "npm run build && electron desktop/main.js",
     "desktop:build": "bash desktop/build.sh",

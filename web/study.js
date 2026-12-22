@@ -1750,7 +1750,11 @@ const Study=(()=>{
     sharedPdfWorker=new lib.PDFWorker({name:'forklearn-pdf-worker',verbosity:lib.VerbosityLevel?.ERRORS??0})
     return sharedPdfWorker
   }
-  function resetSharedPdfWorker(){
+  let lastPdfWorkerResetAt=0
+  function resetSharedPdfWorker(force=false){
+    const now=Date.now()
+    if(!force&&now-lastPdfWorkerResetAt<3000)return
+    lastPdfWorkerResetAt=now
     const old=sharedPdfWorker
     sharedPdfWorker=null
     if(old&&!old.destroyed){try{old.destroy()}catch{}}
@@ -2303,18 +2307,41 @@ const Study=(()=>{
       else (isHigh?highRasterWaiters:lowRasterWaiters).push(goJob)
     })
   }
+  // Pause render timeout accumulation while the window/tab is hidden (minimized or occluded),
+  // because PDF.js schedules display rendering chunks via requestAnimationFrame which Chromium freezes at 0 FPS when hidden.
   function withRenderTimeout(promise,ms,label,onTimeout=null){
-    let timer=null
     return new Promise((resolve,reject)=>{
-      timer=setTimeout(()=>{
-        try{onTimeout?.()}catch{}
-        const err=Error(label||'RENDER_TIMEOUT')
-        err.code='RENDER_TIMEOUT'
-        reject(err)
-      },ms)
+      let settled=false, visibleMs=0, lastTick=Date.now(), timer=null
+      const isHidden=()=>typeof document!=='undefined'&&document.hidden===true
+      let wasHidden=isHidden()
+      const cleanup=()=>{
+        if(timer){clearInterval(timer);timer=null}
+        if(typeof document!=='undefined'&&document.removeEventListener){
+          document.removeEventListener('visibilitychange',tick)
+        }
+      }
+      const tick=()=>{
+        if(settled)return
+        const now=Date.now()
+        const hid=isHidden()
+        if(!wasHidden) visibleMs+=Math.max(0,now-lastTick)
+        wasHidden=hid
+        lastTick=now
+        if(!hid&&visibleMs>=ms){
+          settled=true;cleanup()
+          try{onTimeout?.()}catch{}
+          const err=Error(label||'RENDER_TIMEOUT')
+          err.code='RENDER_TIMEOUT'
+          reject(err)
+        }
+      }
+      if(typeof document!=='undefined'&&document.addEventListener){
+        document.addEventListener('visibilitychange',tick)
+      }
+      timer=setInterval(tick,Math.max(25,Math.min(500,Math.floor(ms/2)||50)))
       Promise.resolve(promise).then(
-        val=>{clearTimeout(timer);resolve(val)},
-        err=>{clearTimeout(timer);reject(err)}
+        val=>{if(settled)return;settled=true;cleanup();resolve(val)},
+        err=>{if(settled)return;settled=true;cleanup();reject(err)}
       )
     })
   }

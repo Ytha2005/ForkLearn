@@ -28,7 +28,7 @@ function formatAnthropicMessagesUrl(base) {
 }
 function request(cfg,history) {
   const {provider,model,base,key}=cfg
-  const headers={'Content-Type':'application/json'}
+  const headers={'Content-Type':'application/json','User-Agent':'ForkLearn/1.0'}
   if(provider==='anthropic') return {
     url:formatAnthropicMessagesUrl(base),headers:{...headers,'x-api-key':key,'anthropic-version':'2023-06-01'},
     body:{model,messages:history.map(m=>m.images?.length?{
@@ -75,6 +75,15 @@ function request(cfg,history) {
 // 99-byte canonical 32x32 RGB PNG used for lightweight real multimodal capability verification
 // (some vision gateways reject 1x1 images as truncated/invalid).
 const VISION_PROBE_PNG_B64='iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR42mO4o6FBU8QwasGoBaMWjFowasGoBaMWjFowasGoBaMWDBULAIahsD0l4r5QAAAAAElFTkSuQmCC'
+function isCloudflareChallenge(res,text='') {
+  const cfMit=String(res?.headers?.get?.('cf-mitigated')||'').toLowerCase()
+  if(cfMit.includes('challenge')) return true
+  const ct=String(res?.headers?.get?.('content-type')||'').toLowerCase()
+  if((res?.status===403||res?.status===503)&&ct.includes('text/html')) {
+    if(/(?:just a moment|attention required|cf-chl-|challenge-platform|cloudflare)/i.test(text)) return true
+  }
+  return false
+}
 async function probeVision(input,send=fetch) {
   const cfg=validate(input)
   const spec=request(cfg,[{role:'user',content:'Reply with OK.',images:[{mimeType:'image/png',base64:VISION_PROBE_PNG_B64}]}])
@@ -85,11 +94,12 @@ async function probeVision(input,send=fetch) {
   else body.max_tokens=16
   let res
   try {
-    res=await send(spec.url,{method:'POST',headers:spec.headers,body:JSON.stringify(body),signal:AbortSignal.timeout(25000),redirect:'error'})
+    res=await send(spec.url,{method:'POST',headers:spec.headers,body:JSON.stringify(body),signal:AbortSignal.timeout(25000),redirect:'follow'})
   } catch {
-    throw Error('无法连接接口以验证多模态能力，请检查网络与接口地址')
+    throw Error('无法连接接口以验证多模态能力，请检查网络、系统代理与接口地址')
   }
   const text=await res.text().catch(()=>'')
+  if(isCloudflareChallenge(res,text)) throw Error('目标中转站触发了 Cloudflare 安全验证（'+res.status+'），请开启系统代理/切换节点，或改用中转站直连/优化端点')
   if(res.status===401||res.status===403) throw Error('API Key 无效或没有权限（'+res.status+'）')
   if(res.status===404) throw Error('接口地址或模型「'+cfg.model+'」不存在（404）')
   if(res.status===429) throw Error('接口频率或额度受限（429），请稍后重试')
@@ -152,23 +162,35 @@ async function discoverDirect({provider='compatible',base='',key=''},send=fetch)
      !(u.protocol==='https:'||u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname)))
     throw Error('地址需使用 HTTPS，只有本机可以使用 HTTP')
   const root=u.href.replace(/\/+$/,'')
+  const common={accept:'application/json','user-agent':'ForkLearn/1.0'}
   const headers=provider==='anthropic'
-    ?{'x-api-key':k,'anthropic-version':'2023-06-01'}
-    :{authorization:'Bearer '+k}
-  const tries=[root+'/models']
-  if(!/\/v\d+$/i.test(root)) tries.push(root+'/v1/models')
+    ?{...common,'x-api-key':k,'anthropic-version':'2023-06-01'}
+    :{...common,authorization:'Bearer '+k}
+  const hasVer=/\/v\d+(?:alpha|beta)?$/i.test(root)
+  const tries=hasVer?[root+'/models']:[root+'/v1/models',root+'/models']
   let problem=''
   for(const url of tries) {
     try {
-      const res=await send(url,{headers,redirect:'error',signal:AbortSignal.timeout(15000)})
-      if(res.status===401||res.status===403) {problem='API Key 无效或没有权限（'+res.status+'）';continue}
-      if(!res.ok) {problem=problem||'模型列表接口返回 '+res.status;continue}
+      const res=await send(url,{headers,redirect:'follow',signal:AbortSignal.timeout(15000)})
+      if(res.status===401||res.status===403||res.status===503) {
+        const txt=await res.text().catch(()=>'')
+        if(isCloudflareChallenge(res,txt)) {
+          problem='目标中转站触发了 Cloudflare 安全验证（'+res.status+'），请开启系统代理/切换节点，或改用中转站直连/优化端点'
+          break
+        }
+        if(res.status===401||res.status===403) {problem='API Key 无效或没有权限（'+res.status+'）';continue}
+        problem=problem||'模型列表接口返回 '+res.status;continue
+      }
+      if(!res.ok) {try{await res.body?.cancel?.()}catch{};problem=problem||'模型列表接口返回 '+res.status;continue}
       const body=await res.json()
       const ids=(body.data||body.models||[]).map(m=>typeof m==='string'?m:m?.id||m?.name)
         .filter(id=>typeof id==='string').map(id=>id.replace(/^models\//,'')).filter(id=>/^[\w.:/-]{1,120}$/.test(id))
       if(ids.length) return [...new Set(ids)].sort()
       problem=problem||'服务商没有返回模型'
-    } catch {problem=problem||'连不上模型列表接口'}
+    } catch(err) {
+      const code=String(err?.cause?.code||err?.code||'').toUpperCase()
+      problem=problem||(code?'连不上模型列表接口（'+code+'，请检查网络、系统代理或接口地址）':'连不上模型列表接口')
+    }
   }
   throw Error(problem||'未能获取模型列表，请手动填写模型 ID')
 }
@@ -220,9 +242,13 @@ function providers(send=fetch,store=null) {
     let res
     try {
       res=await send(spec.url,{method:'POST',headers:spec.headers,body:JSON.stringify(reqBody),
-        signal:AbortSignal.any([signal,AbortSignal.timeout(150000)]),redirect:'error'})
-    } catch {throw Error('无法连接 API，请检查网络、服务地址或超时')}
+        signal:AbortSignal.any([signal,AbortSignal.timeout(150000)]),redirect:'follow'})
+    } catch {throw Error('无法连接 API，请检查网络、系统代理、服务地址或超时')}
     if(!res.ok) {
+      if(res.status===403||res.status===503) {
+        const errTxt=await res.text().catch(()=>'')
+        if(isCloudflareChallenge(res,errTxt)) throw Error('目标中转站触发了 Cloudflare 安全验证（'+res.status+'），请开启系统代理/切换节点，或改用中转站直连/优化端点')
+      }
       const message=({401:'密钥失效',403:'没有访问权限',404:'地址或模型不存在',429:'请求过多或额度不足'})[res.status]||'请检查模型、参数和服务状态'
       throw Error('API '+res.status+' · '+message)
     }

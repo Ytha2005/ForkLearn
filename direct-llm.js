@@ -41,6 +41,9 @@ function redactSecret(text,secret) {
 }
 
 function formatUpstreamError(status,rawText,model,secret) {
+  if((status===403||status===503)&&/(?:just a moment|attention required|cf-chl-|challenge-platform|cloudflare)/i.test(String(rawText||''))) {
+    return '目标中转站触发了 Cloudflare 安全验证（'+status+'），请开启系统代理/切换节点，或改用中转站直连/优化端点'
+  }
   if(status===401||status===403) return 'API Key 无效或没有权限（'+status+'），请在设置中检查'
   if(status===404) return '接口地址或模型「'+model+'」不存在（404）'
   if(status===429) return '模型接口频率或额度受限（429），请稍后重试'
