@@ -1,0 +1,830 @@
+.switcher{display:flex;border-radius:10px;background:#e9eeea;padding:3px;margin-bottom:14px}
+.switcher button{flex:1;font-size:13px;font-weight:550}
+.switcher .on{background:white;box-shadow:0 1px 3px #173b2912;color:var(--green)}
+.studyWelcome,.dropArea{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:16px;color:var(--green);padding:32px}
+.studyWelcome{margin:auto}.dropArea{background:#ffffffad;border:1px dashed #a1b8ad;border-radius:14px;min-height:315px;margin-top:18px}
+.studyWelcome h1,.learning h3{margin:0}
+.learning{display:flex;flex-direction:column;width:var(--study-width,440px);max-width:calc(100% - 290px);flex:none;min-width:290px;background:#f4f7f5;line-height:1.65;font-size:13.5px;overflow:hidden}
+#workspace:has(.learning)>.outlineDrawer{width:var(--drawer-width,218px)}
+#workspace:has(.learning)>.pane.side{width:auto!important;min-width:0;flex:1}
+.learning.dropping{outline:2px dashed var(--green);outline-offset:-5px}
+.studyResizer{width:6px;flex:none;cursor:col-resize;margin:0 -3px;position:relative;z-index:8;background:transparent}
+.learning~.pane{flex:1;min-width:0;width:auto!important;background:white}
+.learning~.pane>.scroll{overflow-x:hidden}
+.learning~.pane .content,.learning~.pane .bottom{max-width:860px;padding-left:clamp(18px,2.2vw,38px);padding-right:clamp(18px,2.2vw,38px)}
+.learning~.pane .content{padding-top:18px;padding-bottom:16px}.learning~.pane .context{align-items:flex-start;flex-wrap:wrap}
+.learning~.pane .bottom{padding-top:6px;padding-bottom:16px}
+.learning~.pane .composer{border-radius:18px}
+.learning~.pane .toolbar,.learning~.pane .msgHead,.learning~.pane .headRow{flex-wrap:wrap}
+.learning~.pane .toolbar .right{margin-left:auto}
+.studyBody{position:relative;flex:1;min-width:0;overflow-x:hidden;overflow-y:auto;padding:14px 16px 12px 14px;overscroll-behavior:contain;overflow-wrap:anywhere;box-sizing:border-box}
+.studyBody>*{min-width:0;max-width:100%;box-sizing:border-box}
+.studyBody>.sectionPage:first-child{margin-top:2px}
+.studyBody>*+*,.studyCard>*+*{margin-top:13px}
+.studyRow{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;min-width:0;font-size:13px}
+.studyRow>*{min-width:0;max-width:100%}
+.studyRow strong,.studyRow input:not([type=number]),.studyRow .docPicker,.studyCard select:only-child,.sectionTitle{flex:1}
+.sectionTitle{justify-content:flex-start;font-weight:600;color:var(--ink);padding:6px 10px!important;border-radius:8px;background:#f4f7f5}
+.sectionTitle:hover{background:#e7f1ec;color:var(--green)}
+.studyRow input,.studyRow select,.learning input,.learning textarea,.learning select{padding:7px 11px;font-size:13px;max-width:100%;border-radius:9px}
+.studyRow input[type=number]{width:64px;text-align:center;padding:6px 8px}
+.studyRow button,.learning button{font-size:13px;padding:6px 12px;max-width:100%;line-height:1.5;border-radius:9px}
+.studyRow .on,.accent{color:var(--green);background:var(--pale);font-weight:600;border:1px solid #bde0cf}
+.accent:hover{background:#d1ebde;color:#0b503e}
+.studyTabs{height:54px;flex:none;border-bottom:1px solid var(--line);padding:0 14px;gap:6px;background:white;align-items:center}
+.studyTabs button{flex:1;height:36px;padding:0 10px;font-weight:550;border-radius:9px;color:var(--muted)}
+.studyTabs button.on{background:var(--pale);color:var(--green);font-weight:600;border-color:transparent}
+.studyHint,.studyStatus{font-size:12.5px;color:var(--muted);line-height:1.68;white-space:pre-wrap}
+.studyStatus:empty,.studyRow:empty{display:none}
+.studyStatus button{padding:3px 10px;color:var(--green)}
+.studyPickBar{position:fixed;z-index:26;display:inline-flex;align-items:center;gap:5px;padding:4px;background:white;border:1px solid #d7e1dc;border-radius:12px;box-shadow:0 8px 24px #102d2326}
+.studyPickBar button{height:32px;padding:0 12px;border-radius:8px;font-size:13px;font-weight:550}
+.studyPickBar .studyPickAsk{background:var(--green);color:white}
+.studyPickBar .studyPickAsk:hover{background:#0b503e;color:white}
+.studyPickBar .studyPickHl{background:#fff3c8;color:#654514;border:1px solid #ebd282}
+.studyPickBar .studyPickHl:hover{background:#ffe89e;color:#4f340c}
+.paperFrame{overflow-x:auto;background:transparent;border:0;border-radius:8px;padding:0}
+.paper{position:relative;margin:auto;color:#1e2d29;background:white;container-type:inline-size;border-radius:8px;overflow:hidden;border:1px solid #e7edea}
+.paper canvas{width:100%;display:block}
+.plainPaper{min-height:220px;padding:24px 28px;white-space:pre-wrap;font:15px/1.9 Georgia,"Songti SC",serif;overflow-wrap:anywhere}
+.richPaper{min-height:180px;padding:22px 26px;white-space:normal;line-height:1.8;color:#1b2b26;overflow-wrap:anywhere}
+.richPaper>:first-child{margin-top:0}
+.richPaper h1{font-size:1.32em;padding-bottom:8px;border-bottom:1px solid #e3ece7}
+.richPaper h2{font-size:1.18em;color:#133d30}
+.richPaper h3{font-size:1.06em;color:#1c4739}
+.richPaper code:not(pre code){background:#eff5f2;padding:1.5px 5px;border-radius:5px;font-size:.91em;color:#144d3c}
+.slidePaper{border-top:4px solid var(--green);padding:20px 24px 24px;min-height:210px;background:linear-gradient(180deg,#fbfdfc 0,#fff 46px)}
+.slidePaper>h2:first-child,.slidePaper>h1:first-child{margin:0 0 14px;padding-bottom:10px;border-bottom:1.5px solid #dbe9e2;color:#0f4a39;font-size:1.22em}
+.docFigures{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px}
+.docFigureCard{border:1px solid #dfe8e3;border-radius:10px;padding:8px 10px;background:#fafcfb;max-width:100%}
+.docFigureCard canvas{display:block;max-width:100%;height:auto;max-height:420px;object-fit:contain;border-radius:6px;margin:0 auto}
+.studyDiagram.is-docimg{margin:12px 0;text-align:center}
+.studyDocImg{max-width:100%;height:auto;max-height:460px;object-fit:contain;border-radius:8px;border:1px solid #e1ebe6;background:#fafcfb}
+.docImgFallback{display:inline-block;padding:6px 12px;border-radius:8px;background:#f2f7f4;border:1px dashed #bdd4c8;color:var(--green);font-size:12.5px;text-decoration:none}
+.cramSheetCard{background:linear-gradient(180deg,#f5fbf8 0,#fff 54px);border-color:#c7e2d4}
+.cramSheetHead{display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;color:var(--green);font-size:13.5px}
+.cramSheetActs{display:inline-flex;gap:6px}
+.cramSheetBody{margin-top:10px;padding-top:10px;border-top:1px solid #e3efe9;font-size:13.5px;line-height:1.72;max-height:52vh;overflow-y:auto}
+.courseConfigCompactBar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;background:white;border:1px solid var(--line);border-radius:11px}
+.sheetText,.cropLayer{position:absolute;inset:0;overflow:hidden}
+.sheetText{pointer-events:none;user-select:none;-webkit-user-select:none}
+.sheetText span{position:absolute;line-height:1;white-space:pre;transform-origin:0 0;color:transparent;pointer-events:none;user-select:none}
+.learning .paper{user-select:none;-webkit-user-select:none;cursor:crosshair}
+.learning .paper.isLoadingPaper{min-height:360px;display:flex;align-items:center;justify-content:center;color:#7a8e85;font-size:13px;background:#fafcfb;border-radius:10px}
+.boxSelDraft{position:absolute;pointer-events:none;background:#12645122;border:2px dashed var(--green);border-radius:4px;z-index:8}
+.boxSelSaved{position:absolute;pointer-events:none;background:#1264511a;border:2px solid var(--green);border-radius:5px;z-index:7;box-shadow:0 0 0 1px #ffffffaa}
+.boxSelTag{position:absolute;top:-22px;left:-2px;display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:5px 5px 5px 0;background:var(--green);color:white;font-size:11px;font-weight:600;line-height:1.5;pointer-events:auto;white-space:nowrap;box-shadow:0 1px 4px #102a1f24}
+.boxSelDel{border:0;background:transparent;color:#ffffffcc;font-size:13px;line-height:1;padding:0 1px;cursor:pointer}
+.boxSelDel:hover{color:white}
+.boxSelTray{margin:0 14px 4px;padding:8px 11px;background:white;border:1px solid #bcd9ca;border-radius:14px;box-shadow:0 2px 12px #102b2012;display:flex;flex-direction:column;gap:7px;flex:none;z-index:5}
+.boxSelTray[hidden]{display:none!important}
+.boxSelThumbs{display:flex;align-items:center;gap:6px;overflow-x:auto;padding-bottom:2px}
+.boxSelChip{position:relative;display:inline-flex;align-items:center;gap:5px;padding:3px 6px 3px 4px;border-radius:8px;border:1px solid #d4e4dc;background:#f5faf7;cursor:pointer;flex:none;max-width:168px}
+.boxSelChip:hover{border-color:#9bc5b0;background:#eaf4ee}
+.boxSelThumbImg{height:34px;max-width:68px;object-fit:cover;border-radius:5px;border:1px solid #dce6e1;background:white}
+.boxSelTextChip{font-size:11.5px;color:#344b42;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:92px;padding-left:3px}
+.boxSelChipIdx{font-size:11px;font-weight:650;color:var(--green);white-space:nowrap}
+.boxSelChipDel{border:0;background:transparent;color:#6c8077;font-size:14px;line-height:1;padding:0 2px;cursor:pointer;border-radius:4px}
+.boxSelChipDel:hover{background:#dfeae4;color:#1d2e27}
+.boxSelActRow{display:flex;align-items:center;gap:6px}
+.boxSelAskInput{flex:1;min-width:0;height:32px;padding:0 10px;border-radius:9px;border:1px solid #d5e0da;background:#fbfdfc;font-size:13px;color:var(--ink)}
+.boxSelAskInput:focus{outline:none;border-color:var(--green);background:white}
+.boxSelSendBtn,.boxSelClrBtn{height:32px;padding:0 11px!important;font-size:12.5px!important;border-radius:9px!important;white-space:nowrap;flex:none}
+.msgBoxThumbs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.msgBoxThumbTile{display:inline-flex;flex-direction:column;gap:3px;padding:5px;border-radius:9px;border:1px solid #d9e5df;background:#f8fbfa;cursor:pointer;max-width:190px}
+.msgBoxThumbTile:hover{border-color:#9fc7b3;background:#eef6f2}
+.msgBoxThumbImg{max-height:92px;max-width:176px;object-fit:contain;border-radius:6px;background:white}
+.msgBoxThumbText{font-size:11.5px;color:#3d534a;line-height:1.4;max-height:54px;overflow:hidden}
+.msgBoxThumbCap{font-size:11px;color:#5f746b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.boxAddBankBar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;padding:9px 13px;border-radius:11px;background:#f3faf6;border:1px solid #c8e2d4}
+.boxAddBankHint{font-size:12.8px;color:#2e5a47;font-weight:550}
+.cropLayer{touch-action:none;cursor:crosshair}
+.cropRect,.ink{position:absolute;pointer-events:none;background:#ffca3048;border-bottom:1.5px solid #da9a32}
+.ink.noteInk{pointer-events:auto;cursor:pointer;transition:background .12s}
+.ink.noteInk:hover{background:#ffba186e}
+.cropRect{background:#12645120;border:2px solid var(--green)}
+.cropPreview{display:block;max-height:28vh;max-width:100%;margin:auto}
+.ink.flash{background:#ffd43b66;border-bottom:2px solid #d98a00;box-shadow:0 0 0 2px #ffd43b2e;border-radius:2px;animation:fadeSearchInk 6s ease-out forwards}
+@keyframes fadeSearchInk{0%,65%{opacity:1}100%{opacity:.3}}
+.sourceLink{font-size:12px!important;max-width:100%;background:#eaf4ef;color:var(--green);padding:5px 8px;border-radius:6px}
+.msg .studyRow{margin-top:10px}
+#highlight{position:fixed;z-index:25;background:#fff2c6;padding:10px 12px;color:#654514;box-shadow:0 3px 12px #21382d18}
+.studyResults button{max-width:100%;display:flex;justify-content:flex-start}
+.studyCard{padding:16px;background:white;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
+.studyCard>textarea,.studyCard>select,.studyBody>input{width:100%}
+.studyCard>strong,.studyCard>button{display:block}
+.studySet summary{padding:12px 0;font-weight:600;color:var(--green);cursor:pointer}
+.studySet .studyCard{margin-bottom:10px}
+.noteText,.answerKey{white-space:pre-wrap;line-height:1.85;font-size:15px}
+.answerKey{background:#f3f7f4;padding:12px;border-radius:6px}
+@media(max-width:850px){
+ #workspace:has(.learning){flex-direction:column}
+ .studyResizer{display:none}
+ .learning,#workspace:has(.learning):has(>.outlineDrawer)>.learning{height:48%;width:100%!important;max-width:none!important;min-width:0;border-right:0;border-bottom:1px solid var(--line)}
+ .learning~.pane{min-height:0}.studyBody{padding:12px}
+ .learning~.pane .bar{min-height:38px;height:38px}
+}
+
+.studySelections{display:grid;gap:5px;max-height:140px;overflow:auto}
+.studySelections label{display:flex;gap:6px}
+#body .studyRow input[type=number]{width:70px}
+.learning .studyBody>.studyRow:first-of-type{margin-top:0}
+.studyCard select[multiple]{min-height:96px}
+.planTools{background:white;border:1px solid var(--line);border-radius:12px;padding:12px}
+.masteryBar{background:#f3faf6;border:1px solid #cce3d6;border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.masteryBar .studyHint{color:var(--green);font-weight:550}
+.planTools .studyHint{margin-top:6px}
+.planPreview{max-height:24vh;overflow:auto;border-top:1px solid var(--line)}
+.planItem{border-bottom:1px solid var(--line);padding:9px 0;overflow-wrap:anywhere}
+.planWarn{font-size:12px;color:#9a5b00;background:#fff6e2;padding:4px 8px;border-radius:6px;margin-top:4px}
+dialog:has(.planPreview),dialog:has(.batchPanel){width:min(94vw,660px)}
+#body:has(.planPreview) textarea{height:135px}
+.batchPanel,.singlePanel{display:flex;flex-direction:column;gap:10px}
+.batchList{display:flex;flex-direction:column;gap:8px;max-height:36vh;overflow:auto;padding-right:2px}
+.batchRow{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fafcfb;display:flex;flex-direction:column;gap:6px}
+.batchRow.done{border-color:#b8d9c8;background:#f3faf6}
+.batchRow.running{border-color:var(--green);background:#eef7f3}
+.batchRow.error{border-color:#e2a29d;background:#fff6f5}
+.batchState{font-size:12px;color:var(--muted);white-space:nowrap}
+.batchRow.done .batchState{color:var(--green);font-weight:550}
+.batchRow.error .batchState{color:#b6342b}
+.batchInline{display:flex;flex-direction:column;gap:6px;margin-top:4px;padding-top:6px;border-top:1px dashed var(--line)}
+.batchInline textarea{height:110px}
+.citeChip{display:inline-block;padding:0 5px;margin:0 1px;border-radius:4px;background:#e6f3ec;color:var(--green);font-size:12px;font-weight:600;cursor:pointer;vertical-align:baseline}
+.citeChip:hover{background:#cfe8db}
+.unusedRefs{margin-top:6px}
+.unusedRefs summary{font-size:12px;color:var(--muted);cursor:pointer}
+.unusedRefs .studyRow{margin-top:6px}
+.studyExcerpt summary{font-size:13px;color:var(--green);cursor:pointer}
+.studyExcerpt .text{max-height:45vh;overflow:auto}
+.quizPromptInput{min-height:68px;resize:vertical}
+.quizRefDetails summary{font-size:13px;color:var(--green);cursor:pointer;margin:2px 0}
+.quizRefList{margin-top:6px;padding:6px 8px;background:#fafcfb;border:1px solid var(--line);border-radius:8px}
+.chipBtn{font-size:12.5px;padding:5px 11px;border-radius:999px;background:#f4f7f5;border:1px solid #dce4e0;color:#2d4a3e}
+.chipBtn:hover{background:#e4f1ea;border-color:#9fcab4;color:var(--green)}
+.answerReveal{margin-top:6px;padding:12px 14px;background:#f7fbf8;border:1px solid #cce3d6;border-radius:11px;display:flex;flex-direction:column;gap:8px}
+.noteToolbar{background:white;border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.noteGroups{display:flex;flex-direction:column;gap:10px}
+.noteGroup{border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:#fbfcfb}
+.noteGroup>summary{font-weight:600;font-size:14px;cursor:pointer;padding:2px 2px 6px;color:var(--ink)}
+.noteGroup .noteCard{margin-top:8px}
+.noteCard.pinned{border-color:#d8b35e;background:#fffdf6}
+.noteCard.mastered{opacity:.68}
+.noteHeadTitle{flex:1;min-width:120px;line-height:1.45}
+.noteBadge{display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;font-size:11px;font-weight:600;flex:none;background:#eef2f0;color:#4a5a54}
+.noteBadge.kind-易错{background:#fdeceb;color:#b43a30}
+.noteBadge.kind-公式{background:#eceffd;color:#3d4ca8}
+.noteBadge.kind-套路{background:#fef4e2;color:#9a5b00}
+.noteBadge.kind-概念{background:#e6f4ed;color:#116651}
+.noteBadge.kind-摘录{background:#eff2f1;color:#55635d}
+.noteMemo{background:#eff8f3;border-left:3px solid var(--green);border-radius:8px;padding:7px 10px;font-size:13px;line-height:1.6;white-space:pre-wrap}
+.memoTag{display:inline-block;font-size:11px;font-weight:600;color:var(--green);margin-bottom:2px}
+.iconChip{font-size:12px;padding:2px 7px;border-radius:7px;background:#f2f5f3;border:1px solid var(--line);color:#55635d}
+.iconChip.on{background:#fff4d4;border-color:#d8b35e;color:#9a5b00;font-weight:600}
+.iconChip.done{background:#e6f4ed;border-color:#98ccb3;color:#116651;font-weight:600}
+.nextTag{font-size:12px;font-weight:600;color:var(--green);flex:none}
+.chipBtn.nextFirst{background:#e2f3ea;border-color:#96cbb1;color:#0e5744;font-weight:550}
+.goalBar{background:white;border:1px solid var(--line);border-radius:12px;padding:9px 12px}
+.goalTag{font-size:12.5px;font-weight:600;color:#3d5249;flex:none}
+.chipBtn.goalOn{background:#e5f4ec;border-color:#7ec2a3;color:#0d5640;font-weight:600}
+.prioBadge{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid transparent;cursor:pointer;flex:none}
+.prioBadge.prio-core{background:#fdeceb;border-color:#f0c4c0;color:#b43a30;font-weight:600}
+.prioBadge.prio-normal{background:#eef4f1;border-color:#d4e3dc;color:#3d5b4f}
+.prioBadge.prio-extra{background:#f3f4f4;border-color:#dfe3e2;color:#78847f}
+.studyCard.prioMuted{opacity:.68;background:#fafbfa}
+/* Chapter trunk: status tags, chapter header, optional extra instructions, outline progress */
+.chapterState{font-size:11px;padding:2px 7px;border-radius:999px;background:#f3f4f4;color:#5d6965;flex:none}
+.chapterState.state-taught{background:#eef4f1;color:#2f5a49}
+.chapterState.state-done{background:#e3f1e8;color:#1f6b3d}
+.chapterState.state-busy{background:#fff5dd;color:#8a5a00}
+.chapterState.state-queued{background:#edf2ef;color:#4f665c}
+.chapterState.state-focus{background:#fdeceb;color:#a3372d}
+.chapterHead{display:flex;flex-direction:column;gap:10px;margin:6px 0 18px;padding:13px 16px;border:1px solid #dce5e0;border-radius:14px;background:#f8fbf9}
+.practiceJumpBtn{margin-left:auto;font-weight:550;background:white}
+.extraBox{margin-top:2px}
+.extraInput{width:100%;min-height:54px;font-size:13px}
+.extraToggle{font-size:12.5px}
+.planStatus{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:11px;background:#fff8e6;border:1px solid #f1dfb0;font-size:13px}
+.planStatus .planText{flex:1}
+.rowLabel.tagTaught{background:#eef4f1;color:#2f5a49}
+.rowLabel.tagDone{background:#e3f1e8;color:#1f6b3d}
+.rowLabel.tagBusy{background:#fff5dd;color:#8a5a00}
+.rowLabel.tagQueued{background:#edf2ef;color:#4f665c}
+.rowLabel.tagFocus{background:#fdeceb;color:#a3372d}
+.sentPrompt{margin-top:6px;font-size:12px;color:#66726d}
+.sentPrompt summary{cursor:pointer}
+.sentPrompt pre{white-space:pre-wrap;max-height:260px;overflow:auto;background:#f6f8f7;border-radius:8px;padding:8px 10px;font-size:12px}
+/* Dedicated Practice Node & Quiz Cards */
+.typeChip.on{background:#e7f1ec;border-color:#9cc4b1;color:#1f5a43}
+.quizCount{width:56px}
+.quizRaw{margin:6px 0;font-size:12px;color:#66726d}
+.quizRaw summary{cursor:pointer}
+.quizList{display:flex;flex-direction:column;gap:14px;margin-top:10px}
+.quizCard{border:1px solid #dde5e1;border-radius:14px;padding:16px 18px;background:white;display:flex;flex-direction:column;gap:11px;box-shadow:0 1px 3px #10281e0a}
+.quizNo{font-size:12.5px;font-weight:600;color:#4f5f59}
+.quizPrompt{font-weight:500;font-size:14.5px;line-height:1.68;white-space:pre-wrap}
+.quizOptions{display:flex;flex-direction:column;gap:7px}
+.quizOption{display:flex;gap:10px;align-items:flex-start;cursor:pointer;padding:9px 12px;border-radius:10px;border:1px solid #e7edea;background:#fcfdfc;transition:.12s}
+.quizOption:hover:not(.isLockedOpt):not(.isRightOpt):not(.isWrongOpt){background:#f2f8f5;border-color:#bfd9cb}
+.quizOption:has(input:checked){background:#eaf6f0;border-color:#7ebe9f}
+.quizOption.isRightOpt{background:#eaf7ef!important;border-color:#6bc095!important;color:#0e523a;cursor:default}
+.quizOption.isWrongOpt{background:#fef1f0!important;border-color:#e49a94!important;color:#9b2c24;cursor:default}
+.quizOption.isLockedOpt{opacity:.72;cursor:default}
+.optVerdictMark{margin-left:auto;font-weight:700;font-size:14px;flex:none}
+.quizOption.isRightOpt .optVerdictMark{color:#157a4c}
+.quizOption.isWrongOpt .optVerdictMark{color:#c0352b}
+.quizAnswer{min-height:68px}
+.chapterState.tagDone,.rowLabel.tagDone{background:#e3f1e8;color:#1f6b3d}
+.chapterState.tagWrong,.rowLabel.tagWrong,.secTag.tagWrong{background:#fdeceb;color:#a3372d}
+.chapterState.tagPartial,.rowLabel.tagPartial,.secTag.tagPartial{background:#fff3dc;color:#8a5a00}
+.chapterState.tagPractice,.rowLabel.tagPractice,.secTag.tagPractice{background:#eef2fb;color:#2f4f8a}
+.chapterState.tagBusy{background:#fff5dd;color:#8a5a00}
+.chapterState.tagQueued{background:#edf2ef;color:#4f665c}
+.inlineRich{display:inline}
+.quizPrompt.markdown p,.quizOption .markdown p{margin:0}
+/* Material types */
+.typeChip{font-size:12px;padding:2px 6px;border-radius:8px;border:1px solid var(--line);background:#f6f8f7}
+.typeChip.typeUser{background:#eef4f1;border-color:#b9d4c6}
+.typeGuess{font-size:11px;color:#8a958f}
+.typeHints{display:flex;flex-direction:column;gap:6px;padding:9px 12px;border-radius:10px;background:#f2f6ff;border:1px solid #cfdcf6;font-size:13px}
+/* Rendered quiz and note text wraps normally (the renderer's own line breaks are not content) */
+.inlineRich{display:inline;white-space:normal}
+.inlineRich p{display:inline;margin:0}
+.quizPrompt.markdown,.noteText.markdown,.quizOption .markdown{white-space:normal}
+.answerKey{padding:8px 12px;font-size:14px;line-height:1.7}
+.answerReveal{gap:4px}
+.sectionPage{min-height:140px;margin:12px 0;padding:10px 12px;background:white;border:1px solid #e8eeeb;border-radius:13px;transition:border-color .15s,box-shadow .15s}
+.sectionPage.isFocused{border-color:#68b397;box-shadow:0 2px 10px #11665110}
+.sectionPage.isStarredPage{border-color:#dfad3b;background:#fffef9}
+.outlineCard.isImportantSection{border-color:#dfad3b;background:#fffef9}
+.chipBtn.starOn,button.starOn{background:#fff3c4!important;border-color:#e2b347!important;color:#8c5800!important;font-weight:600}
+.chapterState.tagStar,.pageMetaTag.starTag{background:#fff2c2;color:#8c5800;font-weight:600}
+.pageCardHead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:nowrap}
+.pageHeadLeft{display:flex;align-items:center;gap:7px;flex:1;min-width:0}
+.pageHeadActs{display:flex;align-items:center;gap:7px;flex:none}
+.pageNoLabel{font-size:13.5px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.focusBadge{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--green);color:white;flex:none}
+.pageMetaTag{font-size:11.5px;padding:2px 8px;border-radius:999px;background:#eff3f1;color:#52615b}
+.pageMetaTag.figTag{background:#e7f3ed;color:var(--green);font-weight:550}
+.pageMoreBtn{padding:4px 9px!important;font-weight:700}
+/* Unified Bottom-Docked Reader Chrome (aligned with right-pane .bottom > .composer) */
+.readerChrome{margin:4px 14px 16px;background:white;border:1px solid #dfe5e1;border-radius:18px;box-shadow:0 1px 2px #1a2e2608,0 6px 24px #1a2e260a;overflow:hidden;display:flex;flex-direction:column;flex:none;z-index:4}
+.readerChrome[hidden],.readerChrome:empty{display:none!important}
+.readerChrome .studyStatus{padding:4px 14px 6px;font-size:12.5px;background:#fffbf0;border-bottom:1px solid #f0e2b6;color:#7d5608}
+.readerMatBar{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 10px;border-bottom:1px solid #edf2ef;background:#fbfdfc}
+.readerMatBar:last-child,.readerChrome > .readerMatBar:has(+ .studyStatus:empty){border-bottom:none}
+.matTabTrack{display:flex;align-items:center;flex-wrap:wrap;gap:4px;flex:1;min-width:0;max-height:66px;overflow-y:auto;scrollbar-width:thin}
+.matTabTrack::-webkit-scrollbar{width:3px;height:3px}
+.matTabTrack::-webkit-scrollbar-thumb{background:#d4e0da;border-radius:999px}
+.matPill{display:inline-flex;align-items:center;gap:4px;padding:3px 7px!important;height:27px;border-radius:8px!important;background:transparent;border:1px solid transparent;color:#4f625a;font-size:12px!important;white-space:nowrap;flex:none;max-width:100%;transition:background .12s,border-color .12s,color .12s}
+.matPill:hover{background:#edf4f0;color:var(--ink)}
+.matPill.on{background:white;border-color:#c6dcd1;color:var(--green);font-weight:600;box-shadow:0 1px 2px #102b200d}
+.matKind{font-size:11px;padding:1px 5px;border-radius:5px;background:#eef3f0;color:#52675e;font-weight:550;line-height:1.35;flex:none}
+.matPill.on .matKind{background:#e1f2ea;color:var(--green);font-weight:600}
+.matTitle{max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.matActGroup{display:inline-flex;align-items:center;gap:6px;flex:none}
+.readerSecBar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 13px;background:white;min-height:43px;flex-wrap:wrap}
+.secNavLeft{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;min-width:0}
+.secNavRight{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;margin-left:auto;flex-wrap:wrap}
+.chromeStepBtn{width:29px;height:29px;padding:0!important;border-radius:8px!important;border:1px solid #dfe7e3;background:#f8faf9;color:#354b42;font-size:16px!important;line-height:1!important;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.chromeStepBtn:hover:not(:disabled){background:#e7f2ec;border-color:#b6d7c6;color:var(--green)}
+.chromeStepBtn:disabled{opacity:.36;cursor:default}
+.secTitleBtn{display:inline-flex;align-items:center;gap:6px;padding:5px 10px!important;height:31px;border-radius:9px!important;background:#f4f8f6;border:1px solid transparent;color:var(--ink);font-size:13.5px!important;font-weight:600;flex:0 1 auto;min-width:96px;max-width:100%;overflow:hidden;transition:background .12s,border-color .12s}
+.secTitleBtn:hover{background:#e7f2ec;border-color:#c6ddd1;color:var(--green)}
+.secNumBadge{font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums;padding:1.5px 6px;border-radius:5px;background:#dfeee7;color:var(--green);flex:none;line-height:1.35}
+.secNameText{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.secCaret{font-size:11.5px;color:#72857d;flex:none;margin-left:1px}
+.secSpanMeta{font-size:12.4px;color:#5d7068;white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}
+.secSpanMeta.isPrimarySpan{font-weight:550;color:#3d524a}
+.chromePill{display:inline-flex;align-items:center;gap:4px;height:29px;padding:0 10.5px!important;border-radius:8px!important;border:1px solid #dfe7e3;background:#f8faf9;color:#41564d;font-size:12.8px!important;font-weight:500;white-space:nowrap;text-decoration:none;transition:background .12s,border-color .12s,color .12s}
+.chromePill:hover{background:#eaf3ee;border-color:#bed9cb;color:var(--green)}
+.chromePill.on,.chromePill.syncOn,.chromePill.accentPill{background:#e6f4ed;border-color:#abd4bf;color:var(--green);font-weight:600}
+.chromeIconBtn{width:29px;height:29px;padding:0!important;border-radius:8px!important;border:1px solid #dfe7e3;background:#f8faf9;color:#4a5d55;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.chromeIconBtn:hover{background:#eaf3ee;border-color:#bed9cb;color:var(--green)}
+.pageCountWrap{display:inline-flex;align-items:center;gap:5px}
+.pageNumInput{width:54px!important;height:29px;padding:2px 6px!important;text-align:center;font-size:13px!important;border-radius:8px!important}
+.secMiniJump{max-width:160px;overflow:hidden;text-overflow:ellipsis}
+/* Rich Empty-State Card for Ungenerated Chapters */
+.chapterEmptyCard{padding:20px 22px;border:1px solid #d7e5de;border-radius:14px;background:linear-gradient(180deg,#f9fcfb 0,#f3f8f5 100%);display:flex;flex-direction:column;gap:13px;margin:8px 0 18px}
+.chapterEmptyHead{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.chapterEmptyHead strong{font-size:15.5px;color:var(--ink)}
+.emptyBadge{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;background:#e4f2eb;color:var(--green)}
+.chapterOutlineMeta{display:flex;flex-direction:column;gap:7px;padding:12px 14px;background:white;border:1px solid #e1ebe6;border-radius:10px;font-size:13px;line-height:1.6}
+.metaLine{display:flex;align-items:baseline;gap:8px 10px;flex-wrap:wrap}
+.metaLine>:last-child{flex:1 1 180px;min-width:0}
+.metaKey{font-size:11.5px;font-weight:600;color:var(--green);background:#ebf5f0;padding:1px 7px;border-radius:5px;flex:none}
+.zoomSelect{width:auto;padding:6px 9px!important}
+/* Clean Minimal Outline Page */
+.outlineTopBar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-bottom:11px;border-bottom:1px solid #e1e9e5}
+.outlineTopLeft{display:inline-flex;align-items:baseline;gap:9px}
+.outlineTopLeft h3{font-size:16.5px;color:var(--ink)}
+.outlineCountMeta{font-size:12.5px;color:var(--muted)}
+.outlineTopActs{display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap;margin-left:auto}
+.outlineTopActs button{padding:6px 12px!important;font-size:12.5px!important;border-radius:9px!important}
+.outlineEmptyBox{padding:26px 20px;border:1px dashed #bdd0c6;border-radius:13px;background:#fafcfb;text-align:center}
+.outlineList{display:flex;flex-direction:column;gap:11px}
+.outlineCard{padding:15px 17px;border-radius:13px;box-shadow:0 1px 3px #10281e08;display:flex;flex-direction:column;gap:10px}
+.outlineCard>*+*{margin-top:0}
+.outlineCardHead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.outlineTitleGrp{display:flex;align-items:center;gap:8px;flex:1;min-width:160px}
+.outlineIdxBadge{font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums;padding:1.5px 6px;border-radius:6px;background:#e4f1eb;color:var(--green);flex:none}
+.outlineCardTitle{font-size:14.5px;color:var(--ink);line-height:1.4}
+.outlineBadges{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;flex:none}
+.outlineBadges:empty{display:none}
+.outlineSourcesRow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.outlineSourceChip{font-size:12px!important;padding:3px 9px!important;border-radius:7px!important;background:#f2f7f4;border:1px solid #dde9e2;color:#275845;font-weight:500;line-height:1.45!important;transition:background .12s,border-color .12s}
+.outlineSourceChip:hover{background:#e2f1ea;border-color:#b7d6c7;color:var(--green)}
+.outlineConcepts{font-size:12.5px;color:#566760;line-height:1.6}
+.outlineFocus{font-size:12.5px;color:#8e4b08;background:#fff8ea;border-radius:7px;padding:4px 9px;line-height:1.55}
+.outlineCardActs{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:2px}
+.outlineCardActs button{padding:5.5px 13px!important;font-size:12.5px!important;border-radius:8px!important}
+.outlineMoreBtn{margin-left:auto;width:30px;height:28px;padding:0!important;border-radius:8px!important;border:1px solid var(--line);background:#fafcfb;color:#55675f;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
+.outlineMoreBtn:hover{background:#edf4f0;color:var(--ink)}
+.focusComposerBar{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.focusComposerBar[hidden]{display:none!important}
+.focusMiniChip{font-size:12px!important;padding:3px 10px!important;border-radius:999px!important;background:#e8f4ee!important;color:var(--green)!important;border:1px solid #c3dfd1!important;font-weight:600}
+.focusMiniChip:hover{background:#d4ebdf!important}
+.studyMapCard .mapQuote{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:2px 0 4px}
+.studyMapCard.kind-root{border-color:var(--green);background:#f2faf6}
+.studyMapCard.kind-group{border-color:#9fcbb7;background:#f5fbf8}
+.studyMapCard.kind-practice{border-color:#c8d7f5;background:#f9fbff}
+/* Collapsible Multi-Chapter Outline Groups, Topic Root Overview & Focused Single-Slide Composer */
+.outlineChapterGroup{border:1px solid #dbe6e0;border-radius:14px;background:#f8fbf9;padding:8px 10px}
+.outlineGroupHead{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;padding:4px 4px;list-style:none}
+.outlineGroupActs{display:inline-flex;align-items:center;gap:6px;flex:none}
+.quizScopePicker{background:white;border:1px solid #dde7e2;border-radius:11px;padding:10px 12px;display:flex;flex-direction:column;gap:9px;min-width:0;max-width:100%;overflow:hidden}
+.quizScopePicker .quizTypeGrid{min-width:0;max-width:100%}
+.quizScopePicker .chipBtn{max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;justify-content:flex-start}
+.scopeGroupBlock{display:flex;flex-direction:column;gap:6px;padding-top:6px;border-top:1px dashed #e6eeea;min-width:0;max-width:100%}
+.scopeGroupBlock:first-of-type{padding-top:2px;border-top:0}
+.outlineGroupHead::-webkit-details-marker{display:none}
+.outlineGroupHead:before{content:"▾";color:#60756c;font-size:13px;flex:none;transition:transform .15s}
+.outlineChapterGroup:not([open])>.outlineGroupHead:before{transform:rotate(-90deg)}
+.outlineGroupTitleWrap{display:flex;align-items:baseline;gap:9px;flex:1;min-width:0}
+.outlineGroupTitle{font-size:15px;color:var(--ink)}
+.outlineGroupBody{display:flex;flex-direction:column;gap:10px;margin-top:9px}
+.topicOverviewCard{padding:14px 16px;border:1px solid #d7e5de;border-radius:14px;background:linear-gradient(180deg,#fafdfc 0,#f3f8f5 100%);display:flex;flex-direction:column;gap:11px;margin:6px 0 14px}
+.topicOverviewHead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.topicEtaInline{font-size:12.2px;color:#486358;font-weight:500}
+.topicOverviewCard .row,.chapterEmptyCard .row{flex-wrap:wrap;gap:8px}
+.topicOverviewCard .row>button,.chapterEmptyCard .row>button{white-space:nowrap}
+.topicStatsRow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.topicChapterGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:9px;margin-top:2px}
+.topicChapItem{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:11px 13px;border-radius:11px;border:1px solid #dbe6e0;background:white;text-align:left;transition:border-color .12s,background .12s}
+.topicChapItem:hover{border-color:#8ec0a9;background:#f4faf7}
+.topicChapItem strong{font-size:13.5px;color:var(--ink)}
+.slideFocusBar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:7px;padding-bottom:6px;border-bottom:1px dashed #e1eae5}
+.slideFocusTag{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:6px;background:var(--ink);color:white;flex:none}
+.slideFocusDest{font-size:12px;color:var(--muted);margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.practiceHeaderBar{margin:2px 0 10px}
+.practiceConfigCard{background:#f8fbf9;border:1px solid #d9e5df;border-radius:13px;padding:12px 14px;margin-bottom:14px;display:flex;flex-direction:column;gap:9px}
+.practiceConfigCard .row{flex-wrap:wrap;gap:6px 8px;align-items:center}
+.practiceConfigCard .row>button{white-space:nowrap}
+.configLabel{font-size:12.5px;font-weight:600;color:var(--muted);flex:none;min-width:30px}
+.configMetaLine{font-size:12px;color:#5a6e66;line-height:1.45}
+.configStartRow{display:flex;align-items:center;gap:8px;flex-wrap:nowrap!important}
+.configStartRow>input{flex:1;min-width:0}
+.configStartRow>button{flex:none;white-space:nowrap}
+.quizTypeGrid{display:flex;flex-wrap:wrap;gap:8px}
+.quizTypePill{display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border-radius:10px;border:1px solid #dce4e0;background:white}
+.quizTypePill.on{background:#eaf5ef;border-color:#8cc4aa}
+.typeToggleBtn{padding:4px 9px!important;font-size:13px;color:var(--ink)}
+.quizTypePill.on .typeToggleBtn{color:var(--green);font-weight:600}
+.typeNum{width:48px!important;padding:3px 6px!important;text-align:center;font-size:12.5px!important}
+.practiceEmptyHint{padding:18px;border:1px dashed #c7d8cf;border-radius:12px;background:#fafcfb;margin:10px 0}
+.practiceComposer textarea{min-height:46px}
+.quizBatchTitle{font-size:13.5px;color:var(--green);margin-top:8px}
+/* Unified Import Modal */
+.importSegs{display:flex;gap:6px;background:#f2f5f3;padding:4px;border-radius:11px}
+.segBtn{flex:1;padding:7px 10px!important;border-radius:8px!important;font-size:13px;font-weight:550;color:var(--muted)}
+.segBtn.on{background:white!important;color:var(--green)!important;box-shadow:0 1px 3px #14352714}
+.importBody{display:flex;flex-direction:column;gap:12px;margin-top:4px}
+.importDrop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:28px 20px;border:1.5px dashed #adc4b9;border-radius:14px;background:#fafcfb;text-align:center}
+.importDrop.dropping{border-color:var(--green);background:#eef7f2}
+.importDetails{border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:#fafcfb}
+.importDetails summary{cursor:pointer;font-size:12.5px;color:var(--green);font-weight:550}
+.importDetails textarea{margin-top:8px;height:110px!important}
+.studyBody .planStatus{position:sticky;top:0;z-index:5}
+.slidePictures{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.slidePreview canvas{max-width:100%;background:white}
+/* Teacher-style underlined slide mapping, clean chapter top/bottom bars, shared-outline material strip & lecture prefs */
+.markdown .slideRefMark{color:inherit;text-decoration:underline;text-decoration-color:#268c68;text-decoration-thickness:2px;text-underline-offset:4px;background:linear-gradient(transparent 72%,#dff3e9 0);padding:0 2px;border-radius:3px;cursor:pointer;transition:background .15s,color .15s}
+.markdown .slideRefMark:hover{background:#c8ebd9;color:#0b503e;text-decoration-color:#0f6a4b}
+.paneTopBar{height:54px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 clamp(12px,1.5vw,28px);border-bottom:1px solid var(--line);background:white;min-width:0}
+.paneTopLeft,.paneTopRight{display:flex;align-items:center;gap:6px;min-width:0}
+.paneTopLeft{flex:1;overflow:hidden}
+.paneTopLeft .tag{flex:none;white-space:nowrap}
+.paneTopRight{flex:none}
+.practiceComposer .toolbar .studyHint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.paneTopTitle{margin:0;font-size:17px;font-weight:700;line-height:1.3;letter-spacing:-.2px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.chapterTopBar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-bottom:14px;margin-bottom:18px;border-bottom:1px solid var(--line)}
+.chapterTopBar .chapterTitle{margin:0;font-size:22px;line-height:1.35;flex:1 1 150px;min-width:0;overflow-wrap:anywhere}
+.chapterHeadActions{display:inline-flex;align-items:center;gap:6px;flex-wrap:nowrap;flex:none}
+.chapterHeadActions button{height:32px;padding:0 10px;font-size:12.5px;border-radius:9px;font-weight:550;white-space:nowrap}
+.chapterHeadActions .syncBtn.syncOn{background:#e6f4ed;border-color:#abd4bf;color:var(--green);font-weight:600}
+.hwOrgWarnBox{padding:10px 12px;border-radius:10px;background:#fffbf0;border:1px solid #f0dfa8;color:#735008;font-size:12.8px;line-height:1.55;display:flex;flex-direction:column;gap:4px}
+.hwOrgWarnBox p{margin:0}
+.hwOrgWarnBox.isDanger{background:#fff5f3;border-color:#f0c2ba;color:#8c281c}
+.hwOrgDocList{display:flex;flex-direction:column;gap:6px;max-height:280px;overflow-y:auto;margin-top:8px}
+.hwOrgDocRow{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:9px;border:1px solid #e3eae6;background:#fafcfb;cursor:pointer;font-size:13px}
+.hwOrgDocRow:hover{background:#f1f7f4;border-color:#c6dcd1}
+.hwOrgDocName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.lectureFooterBar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:20px;padding:13px 16px;background:#f4faf7;border:1px solid #cce3d6;border-radius:13px}
+.lecturePracticeBtn{padding:8px 18px!important;font-size:13.5px!important;border-radius:10px!important;font-weight:600}
+.prevLecture{margin:10px 0;padding:8px 12px;border:1px dashed var(--line);border-radius:11px;background:#fafcfb}
+.prevLecture>summary{cursor:pointer;font-size:12.5px;color:var(--muted)}
+.chapterMatStrip{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:5px;background:#f3f7f5;border-radius:10px}
+.matTab{font-size:12px!important;padding:5px 10px!important;border-radius:7px!important;color:#465a52;background:transparent;border:1px solid transparent}
+.matTab:hover{background:#e6f1ec;color:var(--green)}
+.matTab.on{background:white!important;color:var(--green)!important;font-weight:600;border-color:#cde0d6;box-shadow:0 1px 2px #102a1f0d}
+.teachStyleChips{display:flex;flex-wrap:wrap;gap:7px;margin:2px 0 4px}
+.teachSettingsCard{display:flex;flex-direction:column;gap:11px}
+.teachSettingsCard textarea{width:100%;min-height:84px;padding:9px 11px;border-radius:9px;border:1px solid var(--line);font:inherit;font-size:13.5px;resize:vertical}
+.cropOcrBox{display:flex;flex-direction:column;gap:8px;padding:10px;background:#f7faf8;border:1px solid var(--line);border-radius:10px}
+/* Click-left-slide-to-jump-right affordance, spine selector, and cost/time estimator strip */
+.pageCardHead{cursor:pointer}
+.jumpLectureCue{font-size:11px;color:var(--green);background:#e7f4ee;padding:1px 7px;border-radius:999px;opacity:0;transition:opacity .15s;white-space:nowrap;flex:none}
+.sectionPage:hover .jumpLectureCue{opacity:.9}
+.jumpTargetFlash{animation:jumpPulse 1.5s ease-out;border-radius:6px}
+@keyframes jumpPulse{0%{background:#c8ebd9;box-shadow:0 0 0 3px #c8ebd9}45%{background:#e5f5ec;box-shadow:0 0 0 3px #e5f5ec}100%{background:transparent;box-shadow:none}}
+.estStrip{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:7px 11px;border-radius:9px;background:#f2f8f5;border:1px solid #d5e6dd;font-size:12px;color:#315447;line-height:1.45}
+.estStrip strong{color:#154736;font-weight:650}
+.spinePickerBox{border:1px solid #d9e5df;border-radius:11px;padding:10px 12px;background:#f9fcfb;display:flex;flex-direction:column;gap:8px}
+.spinePickerHead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.spinePickerHead strong{font-size:13px;color:var(--ink)}
+.spineDocList{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:5px 8px;max-height:190px;overflow:auto;padding-right:2px}
+.spineDocItem{display:flex!important;align-items:center;gap:6px;padding:5px 8px;border-radius:8px;border:1px solid #e1e9e5;background:white;font-size:12.2px;cursor:pointer;min-width:0}
+.spineDocItem.isPicked{border-color:#8ec5ab;background:#eff8f3;color:#144936}
+.spineDocItem input{width:auto!important;flex:none;margin:0}
+.spineDocItem .spineName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.spineDocItem .spineTag{font-size:10.5px;color:#667a72;background:#eef3f0;padding:1px 5px;border-radius:4px;flex:none}
+.spineDocItem.isPicked .spineTag{background:#d8eee3;color:#116651}
+/* Compact inline slide-figure link pill (replaces duplicate full-slide screenshots) */
+.slideFigurePill{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;margin:4px 2px;border-radius:999px;background:#edf6f1;border:1px solid #c5dfd2;color:#145840;font-size:12.5px;font-weight:550;cursor:pointer;vertical-align:baseline}
+.slideFigurePill:hover{background:#dcf0e6;border-color:#93c5ae}
+/* Unified 资料与大纲 tab: per-topic style bar, sub-tabs, compact single-line outline rows */
+.topicStyleCard{border:1px solid #d9e5df;border-radius:12px;padding:10px 12px;background:#f8fbf9;display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.topicStyleCard .row{flex-wrap:wrap;gap:6px}
+.topicStyleCard input.styleExtraIn{width:100%;font-size:12.8px;padding:6px 10px}
+.manageSubTabs{display:flex;gap:6px;background:#f1f5f3;padding:4px;border-radius:10px;margin-bottom:10px}
+.manageSubTabs button{flex:1;padding:6px 10px;border-radius:7px;font-size:13px;font-weight:550;color:#4f6159}
+.manageSubTabs button.on{background:white;color:var(--green);font-weight:650;box-shadow:0 1px 3px #12291f14}
+.libFilterRow{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px}
+.libCompactRow{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 10px;border:1px solid #e2eae6;border-radius:10px;background:white;margin-bottom:6px;min-width:0}
+.libCompactRow:hover{border-color:#bdd8cb;background:#fbfdfc}
+.libCompactMain{flex:1 1 220px;min-width:0;display:flex;flex-direction:column;gap:2px}
+.libCompactTop{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+.libCompactName{font-size:13px;font-weight:600;color:var(--ink);text-align:left;padding:0!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;justify-content:flex-start}
+.libCompactName:hover{color:var(--green);background:none!important}
+.libCompactMeta{font-size:11.5px;color:var(--muted)}
+.libCompactActs{display:flex;align-items:center;flex-wrap:wrap;gap:5px;flex:0 1 auto}
+.compactOutlineRow{display:flex;align-items:center;gap:7px;padding:6px 9px;border:1px solid #e4ece8;border-radius:9px;background:white;min-width:0}
+.compactOutlineRow:hover{border-color:#b8d6c7;background:#f8fcfa}
+.compactOutlineRow.isImportantSection{border-color:#e8cd8e;background:#fffdf6}
+.compactOutlineMain{flex:1;min-width:0;display:flex;align-items:center;gap:7px;text-align:left;padding:0!important;justify-content:flex-start}
+.compactOutlineMain:hover{background:none!important}
+.compactOutlineTitle{font-size:13px;font-weight:550;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.compactOutlineSpan{font-size:11.5px;color:var(--muted);flex:none;white-space:nowrap}
+.compactOutlineActs{display:flex;align-items:center;gap:4px;flex:none}
+.compactOutlineActs button{padding:3px 7px!important;font-size:11.5px!important;border-radius:7px!important}
+/* 3-Category Practice Workbench Tabs (真题 / 作业·讲义题 / AI 生成题) + Footer 继续出题 + Prefetch Chip */
+.practiceCatTabs{display:flex;gap:6px;background:#f1f6f3;padding:4px;border-radius:11px;margin:0 0 12px}
+.practiceCatTab{flex:1;padding:7px 10px!important;border-radius:8px!important;font-size:13px;font-weight:550;color:#4a5e56;white-space:nowrap}
+.practiceCatTab.on{background:white!important;color:var(--green)!important;font-weight:650;box-shadow:0 1px 3px #12291f14}
+.bankEmptyCard{border:1px dashed #c4d7ce;border-radius:12px;padding:16px 18px;background:#fafcfb;display:flex;flex-direction:column;gap:10px;margin:6px 0}
+.bankCard{border:1px solid #d9e5df;border-radius:14px;padding:16px 18px;background:white;display:flex;flex-direction:column;gap:12px;box-shadow:0 1px 3px rgba(16,40,30,.045)}
+.bankCardHead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-bottom:6px;border-bottom:1px solid #eef4f1}
+.bankCardLeft{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.bankQTitle{font-size:13.8px;font-weight:650;color:#183328}
+.bankTagExam{background:#fdeee8;color:#9e3c1b;font-size:11px;font-weight:650;padding:2px 8px;border-radius:999px}
+.bankTagHw{background:#e9f1fc;color:#275394;font-size:11px;font-weight:650;padding:2px 8px;border-radius:999px}
+.bankOpts{display:flex;flex-direction:column;gap:7px;margin:2px 0}
+.bankOpt{display:flex;align-items:flex-start;gap:9px;width:100%;text-align:left;justify-content:flex-start;padding:9px 12px;border:1px solid #e2eae6;border-radius:10px;background:#fafcfb;font-size:14px;line-height:1.62;color:var(--ink)}
+.bankOpt:hover{border-color:#b8d6c7;background:#f2f8f5}
+.bankOpt.on{border-color:#7ebe9f;background:#eaf6f0}
+.bankOptLetter{font-weight:700;color:var(--green);flex:none;min-width:20px}
+/* Unified textbook-grade Answer & Explanation Card (Bank + AI Quiz + Notebook) */
+.ansRevealCard{background:#f7fbf9;border:1px solid #cde2d7;border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+.ansSubBlock{padding:12px 15px;display:flex;flex-direction:column;gap:7px}
+.ansSubBlock+.ansSubBlock{border-top:1px solid #deece4}
+.ansSubBlock.isWhy{background:#fafdfb}
+.ansSubBlock.isMine{background:#f5f7f6}
+.ansSubHeader{display:flex;align-items:center;gap:8px}
+.ansSubLabel{display:inline-flex;align-items:center;font-size:11.5px;font-weight:650;letter-spacing:.02em;padding:2px 9px;border-radius:6px}
+.ansSubLabel.isAnswer{background:#dff3e8;color:#0e5c42}
+.ansSubLabel.isWhy{background:#e8f0f4;color:#2a5266}
+.ansSubLabel.isMine{background:#eaeeec;color:#4a5c54}
+.ansBlockBody{font-size:14px;line-height:1.78;color:#1b2c25;word-break:break-word}
+.ansBlockBody p{margin:0}
+.ansBlockBody p+p{margin-top:8px}
+.ansBlockBody ul,.ansBlockBody ol{margin:6px 0 0;padding-left:20px}
+.ansBlockBody li+li{margin-top:4px}
+.ansPitfallBox{margin-top:6px;padding:8px 11px;border-radius:8px;background:#fff9eb;border:1px solid #f0dca8;border-left:3px solid #d99b26;font-size:13.2px;line-height:1.66;color:#5a3e0d;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.ansPitfallTag{display:inline-flex;align-items:center;font-size:11px;font-weight:700;padding:1px 7px;border-radius:5px;background:#f9e6b3;color:#7a4f00;flex:none}
+.ansOrigFigDetails{border-top:1px solid #deece4;background:#f2f8f5}
+.ansOrigFigSummary{padding:9px 15px;font-size:12.5px;font-weight:600;color:#235c47;cursor:pointer;user-select:none;list-style:none;display:flex;align-items:center;gap:6px}
+.ansOrigFigSummary::-webkit-details-marker{display:none}
+.ansOrigFigSummary::before{content:'▸';font-size:11px;transition:transform .15s;color:#487a66}
+.ansOrigFigDetails[open] .ansOrigFigSummary::before{transform:rotate(90deg)}
+.ansOrigFigSummary:hover{background:#e9f4ee}
+.ansOrigFigBody{padding:0 15px 13px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.ansRefsRow{display:flex;flex-wrap:wrap;gap:6px;padding:8px 15px 11px;border-top:1px solid #e4f0e9;background:#f7fbf9}
+.bankFigCropTag{display:inline-block;margin-left:7px;padding:1px 7px;border-radius:999px;background:#e4f3eb;color:#186047;font-size:11px;font-weight:600}
+/* Crisp textbook tables inside {{visual: <table>...</table>}} diagrams */
+.studyDiagram .visualInner .tableScroll{width:auto;max-width:100%;margin:0;border:0;background:transparent;flex:0 1 auto}
+.studyDiagram .visualInner table{border-collapse:collapse;font-size:13px;line-height:1.5;background:white;border:1px solid #cfe0d7;border-radius:6px;overflow:hidden;margin:2px 0;width:auto;min-width:0}
+.studyDiagram .visualInner th,.studyDiagram .visualInner td{border:1px solid #d6e4dd;padding:5px 10px;text-align:center;color:#1d2e27}
+.studyDiagram .visualInner th{background:#edf6f1;font-weight:650;color:#134735}
+.defaultPromptPreview{border:1px solid #d8e5de;border-radius:10px;background:#f8fbf9;padding:8px 11px;font-size:12.5px}
+.defaultPromptPreview summary{cursor:pointer;font-weight:600;color:#245a45;user-select:none}
+.defaultPromptBody{margin-top:8px;padding:8px 10px;border-radius:8px;background:white;border:1px solid #e3ece7;font-size:12px;line-height:1.65;color:#394c44;white-space:pre-wrap;max-height:170px;overflow-y:auto}
+.defaultOptsPillRow{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 2px}
+.defaultOptsPill{font-size:11.5px;padding:2px 8px;border-radius:999px;background:#eef5f1;color:#275341;border:1px solid #d4e5dc}
+.modalCheckRow{display:flex;flex-wrap:wrap;gap:14px;align-items:center;font-size:13px;color:var(--ink)}
+.modalCheckRow label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
+.modalCheckRow input[type="checkbox"]{width:auto!important;min-width:0!important;flex:none;margin:0}
+.depthActionBar{margin-top:4px;padding:9px 12px;border-radius:10px;background:#fffaf0;border:1px solid #ebd59b;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:12.5px;color:#5c4412}
+.modalSpineSummary{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 11px;border:1px solid #dce7e1;border-radius:9px;background:#f7fbf9;font-size:12.5px;color:#2b473c}
+.modalSpineSummary strong{font-weight:600;color:var(--ink)}
+.unifiedConfigCard{display:flex;flex-direction:column;gap:11px}
+/* Clean 2-column aligned form layout for modals & default-open Course Settings card */
+dialog:has(.studyModalForm){width:min(94vw,550px);padding:22px 24px}
+#body:has(.studyModalForm){margin:15px 0 12px;gap:0}
+.studyModalForm{display:flex;flex-direction:column;gap:13px}
+.studyModalForm textarea{height:60px!important;min-height:60px!important;max-height:160px;padding:8px 11px!important;font-size:13px!important;line-height:1.5!important;border-radius:10px!important}
+.cfgRow{display:grid;grid-template-columns:66px minmax(0,1fr);align-items:start;column-gap:12px;row-gap:6px}
+.cfgLabel{font-size:12.5px;font-weight:600;color:#475c53;line-height:30px;white-space:nowrap;user-select:none}
+.cfgLabel.hasOpt{display:flex;flex-direction:column;align-items:flex-start;line-height:1.35;padding-top:4px;gap:2px}
+.cfgOptHint{font-style:normal;font-size:10.5px;font-weight:400;color:#7e9088}
+.cfgControl{display:flex;flex-direction:column;gap:7px;min-width:0}
+.cfgInlineBar{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:30px;flex-wrap:wrap}
+.cfgSummaryText{font-size:12.8px;color:#243830;min-width:0;flex:1;line-height:1.45}
+.cfgSummaryMuted{color:#61756c;font-weight:400}
+.cfgChoices{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:30px}
+.segTrack{display:inline-flex;align-items:center;flex-wrap:wrap;gap:2px;padding:3px;border-radius:9px;background:#edf2ef;border:1px solid #dce6e0;width:fit-content;max-width:100%}
+.segBtn{padding:4px 13px!important;border-radius:7px!important;font-size:12.5px!important;font-weight:500;color:#4a5e55;background:transparent;border:0!important;box-shadow:none;line-height:1.4;cursor:pointer;transition:background .12s,color .12s}
+.segBtn:hover{color:var(--ink)}
+.segBtn.on{background:white!important;color:#0e5a42!important;font-weight:650;box-shadow:0 1px 2.5px rgba(16,44,33,.10)}
+.togglePill{display:inline-flex;align-items:center;gap:5px;padding:4.5px 11px!important;border-radius:8px!important;font-size:12.5px!important;border:1px solid #d8e3dd!important;background:white;color:#4c6057;cursor:pointer;transition:all .12s}
+.togglePill.on{background:#e7f5ee!important;border-color:#82c4a6!important;color:#0e5744!important;font-weight:600}
+.modalEstBar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:10px;margin-top:2px;border-top:1px solid #e7efeb;font-size:12.3px;color:#4f665c}
+/* Prominent, single-surface default-open Course Settings card (replaces nested dashed prevLecture) */
+.courseConfigPanel{border:1px solid #d4e3dc;border-radius:14px;background:white;box-shadow:0 1px 4px rgba(18,45,34,.04);margin:2px 0 12px;overflow:hidden}
+.courseConfigHead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;background:#f5faf7;border-bottom:1px solid #e3eee8;cursor:pointer;user-select:none}
+.courseConfigPanel.isCollapsed .courseConfigHead{border-bottom:0;background:#f8fbf9}
+.courseConfigHeadLeft{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.courseConfigTitle{font-size:13.2px;font-weight:650;color:#183329}
+.courseConfigBadge{font-size:11.5px;padding:2px 8px;border-radius:999px;background:#e6f3ec;color:#1b5e46;font-weight:550}
+.courseConfigBadge.isDirty{background:#fff3d6;color:#8a5600}
+.courseConfigToggle{font-size:12px;color:#4f685d;padding:2px 7px!important;border-radius:6px!important;background:transparent;border:0!important}
+.courseConfigBody{padding:13px 15px;display:flex;flex-direction:column;gap:11px}
+.courseConfigPanel.isCollapsed .courseConfigBody{display:none}
+.spineInlineWrap{display:flex;flex-direction:column;gap:7px;min-width:0}
+.spineInlineActs{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
+.spineMiniBtn{padding:3px 9px!important;font-size:11.8px!important;border-radius:7px!important;border:1px solid #d6e2dc!important;background:white;color:#385247}
+.spineMiniBtn:hover{background:#f2f8f5;border-color:#adcbb9!important}
+.spineCleanGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(146px,1fr));gap:5px;max-height:196px;overflow:auto;padding:2px 1px}
+.spineCleanItem{display:flex!important;align-items:center;gap:6px;padding:5px 8px;border-radius:8px;border:1px solid #e3ebe7;background:#fbfdfc;font-size:12.2px;color:#3d5048;cursor:pointer;min-width:0;transition:border-color .12s,background .12s}
+.spineCleanItem:hover{border-color:#bfd8cb}
+.spineCleanItem.isPicked{border-color:#93c8af;background:#eff8f3;color:#124634;font-weight:550}
+.spineCleanItem input{width:auto!important;min-width:0!important;flex:none;margin:0;accent-color:#136c4e}
+.spineCleanItem .spineName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.spineCleanItem .spineTag{font-size:10.5px;color:#6c7f77;flex:none}
+.spineCleanItem.isPicked .spineTag{color:#1f684e}
+.styleExtraIn{padding:6px 10px!important;font-size:12.8px!important;border-radius:8px!important;height:32px;width:100%;box-sizing:border-box}
+.cfgTextarea{width:100%;box-sizing:border-box;min-height:54px!important;height:54px!important;padding:7px 10px!important;font-size:12.8px!important;line-height:1.48!important;border-radius:8px!important;resize:vertical}
+.cfgSummaryStrip{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;border-radius:9px;background:#f7faf8;border:1px solid #e1ebe5;font-size:12.3px;line-height:1.45;min-width:0}
+.cfgSummaryStrip .cfgSummaryMuted{flex:1;min-width:0;overflow-wrap:anywhere}
+.courseSummaryCard{padding:15px 17px;border:1px solid #d4e4dc;border-radius:14px;background:white;box-shadow:0 1px 4px rgba(18,45,34,.04);margin:4px 0 12px;display:flex;flex-direction:column;gap:9px}
+.courseSummaryCard.isCompact{padding:11px 15px;background:#f8fbf9}
+.courseSummaryHead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.courseSummaryHead strong{font-size:14px;font-weight:650;color:#143328}
+.courseSummaryBody{font-size:13.5px;line-height:1.7;color:#23352e}
+.courseSummaryBody h2,.courseSummaryBody h3,.courseSummaryBody h4{margin:10px 0 5px;font-size:13.8px;color:#133d2e}
+.courseSummaryBody p,.courseSummaryBody ul,.courseSummaryBody ol{margin:5px 0}
+.bankFigPreview{margin:4px 0 6px;padding:9px 11px;border:1px solid #d9e6df;border-radius:11px;background:#f7fbf9;display:flex;flex-direction:column;gap:7px;max-width:100%;box-sizing:border-box}
+.bankFigHead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.bankFigLabel{font-size:12px;font-weight:600;color:#2e5446}
+.bankFigBody{display:flex;flex-direction:column;gap:8px;align-items:flex-start;max-width:100%;overflow:hidden}
+.bankFigGrid{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;max-width:100%}
+.bankFigTile{display:inline-flex;flex-direction:column;gap:4px;max-width:100%}
+.bankFigCanvas{display:block;max-width:100%;width:auto;max-height:380px;height:auto;border-radius:8px;border:1px solid #dce6e0;background:white;cursor:zoom-in;box-shadow:0 1px 3px rgba(15,40,30,.06)}
+.bankFigCanvas.isCropped{max-height:320px;padding:4px;box-sizing:border-box}
+.bankFigCanvas:hover{border-color:#5fa888}
+.bankFilterBar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px}
+.bankFilterSep{color:#c0d2c9;font-size:12px;margin:0 2px}
+.ansSubLabel.isAnsFigs{background:#e7f3fa;color:#1d568d}
+.studyDiagram .visualInner{position:relative;contain:layout style;max-width:100%;overflow-x:auto}
+.studyDiagram.is-wave,.studyDiagram.is-plot,.studyDiagram.is-circuit,.studyDiagram.is-chem{display:flex;justify-content:flex-start;overflow-x:auto;padding:4px 0}
+.studyDiagram.is-wave svg,.studyDiagram.is-plot svg,.studyDiagram.is-circuit svg,.studyDiagram.is-chem svg{display:block;height:auto;max-width:100%;border-radius:8px}
+.figLightbox{position:fixed;inset:0;z-index:2600;background:rgba(15,28,22,.66);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box}
+.figLightboxCard{background:#ffffff;border-radius:14px;max-width:min(94vw,1120px);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(8,22,16,.32);overflow:hidden}
+.figLightboxHead{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid #e2ebe6;background:#f7fbf9}
+.figLightboxTitle{font-size:13.5px;color:#173429}
+.figLightboxBody{padding:16px;overflow:auto;display:flex;align-items:center;justify-content:center;background:#fbfdfc}
+.figLightboxCanvas{display:block;max-width:100%;max-height:76vh;width:auto;height:auto;border-radius:6px;background:white;box-shadow:0 2px 10px rgba(0,0,0,.08)}
+.quizPrompt.markdown p+p{margin-top:7px}
+.quizPrompt .studyDiagram,.ansBlockBody .studyDiagram,.answerKey .studyDiagram,.answerReveal .studyDiagram{margin:9px 0;max-width:100%}
+.outlineDashboardWrap{margin-bottom:10px}
+.outlineDashboardWrap .topicOverviewCard{padding:12px 14px;gap:10px;margin:0}
+.quizFooterBar{display:flex;align-items:center;justify-content:flex-start;gap:10px;flex-wrap:wrap;margin:14px 0 8px;padding:10px 14px;background:#f4faf7;border:1px solid #cce3d6;border-radius:12px}
+.prefetchChip{display:flex;align-items:center;gap:8px;padding:6px 11px;border-radius:9px;background:#eef6f1;border:1px solid #cbe2d6;font-size:12px;color:#1d5943;margin-bottom:8px}
+.prefetchChip button{padding:2px 8px!important;font-size:11.5px!important}
+.examPrint{display:none}
+@media print{
+  body:has(>.examPrint){display:block!important;overflow:visible!important;height:auto!important}
+  body:has(>.examPrint)>:not(.examPrint){display:none!important}
+  body>.examPrint{display:block;color:#111;line-height:1.7}
+}
+/* Source pages shown inside an answer (图文结合) */
+.slideFigureBox{margin:14px 0;padding:8px;border:1px solid var(--line);border-radius:10px;background:#fafbfa;max-width:440px}
+.slideFigureFrame{min-height:120px;border-radius:6px;background:#f0f3f1}
+.slideFigureFrame.failed{min-height:0;background:none}
+.slideFigureImg{display:block;width:100%;height:auto;border-radius:6px}
+.slideFigureBox figcaption{margin-top:6px;font-size:13px;color:#4d5a55;cursor:pointer}
+.slideFigureBox figcaption::after{content:' · ' attr(data-src);color:#8a958f}
+.slideFigureBox figcaption:hover{color:var(--green)}
+.emptySteps{margin:8px 0 0;padding-left:20px;color:#4d5a55;line-height:2}
+/* Quiet scanned/photo triage badge & minimal range input */
+.libItemWrap{display:flex;flex-direction:column;gap:0;border-radius:10px}
+.libItemWrap.isScanExcluded .libCompactRow{background:#f8faf9;border-color:#e4ebe7}
+.libItemWrap.isScanExcluded .libCompactName{color:#566961}
+.scanBadge{display:inline-flex;align-items:center;padding:1.5px 7px;border-radius:999px;font-size:11px;font-weight:600;line-height:1.45;white-space:nowrap;flex:none}
+.scanBadge.isExcluded{background:#eef1ef;color:#62736b;border:1px solid #d9e1dd}
+.scanRangeRow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.8px;color:#2c4038}
+.scanPageInput{width:68px!important;min-width:68px!important;height:30px!important;padding:3px 8px!important;text-align:center;border-radius:7px!important}
+
+/* Authentic open-source multi-format renderers (DOCX, Tall PDF tiles, Typora/GitHub Markdown, inline .doc/.ppt figures) */
+.docxNativeWrap{display:flex;flex-direction:column;gap:14px;width:100%;box-sizing:border-box}
+.docxStyleHost{display:none}
+.docxPagesHost{display:flex;flex-direction:column;gap:14px;width:100%}
+.docxNativePaper{background:#ffffff;padding:0!important;overflow:hidden;border-radius:10px}
+.docxNativePage{margin:0 auto!important;box-shadow:none!important;background:#ffffff!important;box-sizing:border-box!important}
+.tallPdfStack{display:flex;flex-direction:column;gap:0;width:100%;background:#ffffff;line-height:0}
+.tallPdfTileSlot{width:100%;background:#ffffff;position:relative;overflow:hidden}
+.tallPdfTile{display:block;width:100%;height:auto}
+.docInlineFigSlot{margin:10px 0;display:flex;justify-content:center}
+.docFigureCard.isInline{max-width:100%;margin:0;border-radius:8px;overflow:hidden}
+.docFigureCard.isInline canvas{display:block;max-width:100%;height:auto}
+.officeUpgradeBar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;margin-bottom:8px;border:1px solid #d5e6de;border-radius:10px;background:#f3faf6;font-size:12.5px;color:#285042}
+.mdDocPaper.markdown-body{padding:18px 26px 22px!important;background:#ffffff!important;color:#1f2328!important;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif!important;line-height:1.72!important}
+.mdDocPaper.markdown-body h1:first-child,.mdDocPaper.markdown-body h2:first-child,.mdDocPaper.markdown-body h3:first-child{margin-top:0!important}
+.mdDocPaper.markdown-body pre{background:#f6f8fa!important;border:1px solid #e6ebf1;border-radius:8px}
+.mdDocPaper.markdown-body blockquote{color:#3c4a44!important;border-left:.25em solid #9ec4b3!important;background:#f8fbf9;padding:6px 14px!important;border-radius:0 6px 6px 0}
+.mdDocPaper.markdown-body table{display:table!important;width:100%!important;border-collapse:collapse!important}
+.mdDocPaper.markdown-body details{margin:8px 0;padding:8px 12px;border:1px solid #d0d7de;border-radius:8px;background:#f6f8fa}
+.mdDocPaper.markdown-body summary{cursor:pointer;font-weight:600;color:#1b4d3b}
+.mdTaskBox{display:inline-block;margin-right:6px;font-size:1.05em;color:#5a7066;vertical-align:-1px}
+.mdTaskBox.isDone{color:#1b7353}
+/* Publication-grade tables & code blocks inside quiz/exam cards */
+.quizPrompt table,.ansBlockBody table,.visualInner table{width:100%;border-collapse:collapse;margin:8px 0;font-size:13px;background:#ffffff}
+.quizPrompt th,.quizPrompt td,.ansBlockBody th,.ansBlockBody td,.visualInner th,.visualInner td{border:1px solid #d2e0d8;padding:6px 9px;text-align:center;vertical-align:middle}
+.quizPrompt thead th,.ansBlockBody thead th,.visualInner thead th{background:#edf5f0;color:#17392d;font-weight:650}
+.quizPrompt pre,.ansBlockBody pre{margin:8px 0;border-radius:9px;border:1px solid #dde7e1;background:#f7faf8;font-size:12.8px;line-height:1.58}
+
+/* Fix checkbox modal row layout so filenames never get squished by dialog input width:100% */
+.hwOrgDocList{display:flex;flex-direction:column;gap:8px;max-height:340px;overflow-y:auto;padding:2px 0}
+.hwOrgDocRow{display:flex!important;flex-direction:row!important;align-items:center!important;gap:10px!important;padding:10px 12px!important;border:1px solid #d7e4dd;border-radius:10px;background:#ffffff;cursor:pointer;margin:0!important;box-sizing:border-box}
+.hwOrgDocRow:hover{border-color:#84baa1;background:#f7fbf9}
+.hwOrgDocRow input[type="checkbox"]{width:16px!important;min-width:16px!important;height:16px!important;flex:0 0 16px!important;margin:0!important;padding:0!important;accent-color:var(--green);cursor:pointer}
+.hwOrgDocRow .matKind{flex:0 0 auto!important;white-space:nowrap}
+.hwOrgDocName{flex:1 1 auto!important;min-width:0!important;font-size:13.5px;font-weight:550;color:#173127;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hwOrgDocRow .studyHint{flex:0 0 auto!important;white-space:nowrap;font-size:12px;color:#5e746a}
+/* Seamless Typora/GitHub continuous flow for Markdown documents (no chopped empty heading boxes!) */
+/* Continuous open-source GitHub Markdown article flow: zero boxy page dividers, hover-revealed floating section tools */
+.studyBody.isMdStream{gap:0!important;padding:12px 14px 28px!important}
+.studyBody.isMdStream .sectionPage{position:relative;border-radius:0!important;border:none!important;box-shadow:none!important;background:#ffffff!important;margin:0!important;padding:0!important}
+.studyBody.isMdStream .sectionPage:first-of-type{border-radius:12px 12px 0 0!important;border-top:1px solid #dce8e2!important}
+.studyBody.isMdStream .sectionPage:last-of-type{border-radius:0 0 12px 12px!important;border-bottom:1px solid #dce8e2!important}
+.studyBody.isMdStream .sectionPage{border-left:1px solid #dce8e2!important;border-right:1px solid #dce8e2!important}
+.studyBody.isMdStream .sectionPage+.sectionPage{border-top:1px dashed #edf3ef!important}
+.studyBody.isMdStream .pageCardHead{position:absolute;top:8px;right:14px;z-index:4;background:rgba(255,255,255,.94);backdrop-filter:blur(6px);border:1px solid #dce8e2;border-radius:8px;padding:3px 8px;min-height:0;opacity:0;pointer-events:none;transition:opacity .15s ease;box-shadow:0 2px 8px rgba(15,35,28,.06)}
+.studyBody.isMdStream .pageCardHead .pageHeadLeft{display:none}
+.studyBody.isMdStream .sectionPage:hover .pageCardHead,.studyBody.isMdStream .sectionPage.isFocused:hover .pageCardHead,.studyBody.isMdStream .sectionPage.isStarredPage .pageCardHead{opacity:1;pointer-events:auto}
+.studyBody.isMdStream .paperFrame{border:none!important;border-radius:0!important;box-shadow:none!important;background:#ffffff!important}
+.studyBody.isMdStream .mdDocPaper.markdown-body{padding:16px 26px 14px!important;min-height:0!important}
+
+/* ---- Study Workspace Dark Mode (:root[data-theme="dark"]) ---- */
+:root[data-theme="dark"] .switcher{background:#1a2420}
+:root[data-theme="dark"] .switcher .on{background:#22382f;color:#5fd6ab;box-shadow:none}
+:root[data-theme="dark"] .learning{background:#101714}
+:root[data-theme="dark"] .learning~.pane{background:#141d1a}
+:root[data-theme="dark"] .studyTabs,:root[data-theme="dark"] .paneTopBar{background:#141d1a;border-bottom-color:#25352f}
+:root[data-theme="dark"] .studyCard,:root[data-theme="dark"] .planTools,:root[data-theme="dark"] .noteToolbar,
+:root[data-theme="dark"] .goalBar,:root[data-theme="dark"] .quizCard,:root[data-theme="dark"] .bankCard,
+:root[data-theme="dark"] .sectionPage,:root[data-theme="dark"] .courseConfigPanel,:root[data-theme="dark"] .courseSummaryCard,
+:root[data-theme="dark"] .courseConfigCompactBar,:root[data-theme="dark"] .libCompactRow,:root[data-theme="dark"] .compactOutlineRow,
+:root[data-theme="dark"] .topicChapItem,:root[data-theme="dark"] .quizScopePicker,:root[data-theme="dark"] .chapterOutlineMeta,
+:root[data-theme="dark"] .hwOrgDocRow,:root[data-theme="dark"] .boxSelTray,:root[data-theme="dark"] .studyPickBar,
+:root[data-theme="dark"] .figLightboxCard{background:#19231f;border-color:#2a3c35;color:var(--ink)}
+:root[data-theme="dark"] .topicOverviewCard,:root[data-theme="dark"] .chapterEmptyCard,
+:root[data-theme="dark"] .chapterHead,:root[data-theme="dark"] .outlineChapterGroup,
+:root[data-theme="dark"] .practiceConfigCard,:root[data-theme="dark"] .topicStyleCard,
+:root[data-theme="dark"] .spinePickerBox,:root[data-theme="dark"] .bankFigPreview,
+:root[data-theme="dark"] .defaultPromptPreview,:root[data-theme="dark"] .cropOcrBox,
+:root[data-theme="dark"] .noteGroup,:root[data-theme="dark"] .batchRow,:root[data-theme="dark"] .bankEmptyCard,
+:root[data-theme="dark"] .outlineEmptyBox,:root[data-theme="dark"] .practiceEmptyHint,
+:root[data-theme="dark"] .importDrop,:root[data-theme="dark"] .importDetails,:root[data-theme="dark"] .prevLecture,
+:root[data-theme="dark"] .quizRefList,:root[data-theme="dark"] .slideFigureBox{background:#16201c;border-color:#293b34;color:var(--ink)}
+:root[data-theme="dark"] .courseConfigHead,:root[data-theme="dark"] .figLightboxHead{background:#1b2823;border-bottom-color:#293b34}
+:root[data-theme="dark"] .courseConfigTitle,:root[data-theme="dark"] .bankQTitle,:root[data-theme="dark"] .courseSummaryHead strong,
+:root[data-theme="dark"] .figLightboxTitle,:root[data-theme="dark"] .hwOrgDocName,:root[data-theme="dark"] .cfgSummaryText{color:var(--ink)}
+:root[data-theme="dark"] .courseSummaryBody,:root[data-theme="dark"] .ansBlockBody,:root[data-theme="dark"] .defaultPromptBody,
+:root[data-theme="dark"] .outlineConcepts,:root[data-theme="dark"] .topicEtaInline,:root[data-theme="dark"] .configMetaLine,
+:root[data-theme="dark"] .cfgLabel,:root[data-theme="dark"] .modalEstBar,:root[data-theme="dark"] .emptySteps{color:#bdd0c7}
+:root[data-theme="dark"] .courseSummaryBody h2,:root[data-theme="dark"] .courseSummaryBody h3,
+:root[data-theme="dark"] .courseSummaryBody h4{color:#6fd9b2}
+:root[data-theme="dark"] .defaultPromptBody,:root[data-theme="dark"] .figLightboxBody{background:#131b18;border-color:#273731}
+:root[data-theme="dark"] .readerChrome{background:#18221e;border-color:#2b3e36;box-shadow:0 4px 24px #00000055}
+:root[data-theme="dark"] .readerMatBar{background:#141d1a;border-bottom-color:#25352f}
+:root[data-theme="dark"] .readerSecBar{background:#18221e}
+:root[data-theme="dark"] .matPill{color:#9cb3a9}
+:root[data-theme="dark"] .matPill:hover{background:#202f29;color:var(--ink)}
+:root[data-theme="dark"] .matPill.on{background:#1e382e;border-color:#346955;color:#62d9af}
+:root[data-theme="dark"] .matKind,:root[data-theme="dark"] .pageMetaTag,:root[data-theme="dark"] .chapterState,
+:root[data-theme="dark"] .noteBadge,:root[data-theme="dark"] .iconChip,:root[data-theme="dark"] .typeChip,
+:root[data-theme="dark"] .scanBadge.isExcluded{background:#21302a;color:#a5bbb2;border-color:#2e423a}
+:root[data-theme="dark"] .chapterState.tagDone,:root[data-theme="dark"] .rowLabel.tagDone,:root[data-theme="dark"] .chapterState.state-done,
+:root[data-theme="dark"] .chapterState.state-taught,:root[data-theme="dark"] .rowLabel.tagTaught,:root[data-theme="dark"] .noteBadge.kind-概念,
+:root[data-theme="dark"] .iconChip.done{background:#163b2d;color:#6de0b5;border-color:#295e4a}
+:root[data-theme="dark"] .chapterState.tagWrong,:root[data-theme="dark"] .rowLabel.tagWrong,:root[data-theme="dark"] .secTag.tagWrong,
+:root[data-theme="dark"] .chapterState.state-focus,:root[data-theme="dark"] .rowLabel.tagFocus,:root[data-theme="dark"] .noteBadge.kind-易错,
+:root[data-theme="dark"] .prioBadge.prio-core{background:#421f1e;color:#f7a7a1;border-color:#6b312f}
+:root[data-theme="dark"] .chapterState.tagPartial,:root[data-theme="dark"] .rowLabel.tagPartial,:root[data-theme="dark"] .secTag.tagPartial,
+:root[data-theme="dark"] .chapterState.tagBusy,:root[data-theme="dark"] .chapterState.state-busy,:root[data-theme="dark"] .rowLabel.tagBusy,
+:root[data-theme="dark"] .chapterState.tagStar,:root[data-theme="dark"] .pageMetaTag.starTag,:root[data-theme="dark"] .noteBadge.kind-套路,
+:root[data-theme="dark"] .iconChip.on{background:#3f3014;color:#f4ca78;border-color:#69501d}
+:root[data-theme="dark"] .chapterState.tagPractice,:root[data-theme="dark"] .rowLabel.tagPractice,:root[data-theme="dark"] .secTag.tagPractice,
+:root[data-theme="dark"] .noteBadge.kind-公式{background:#1c2d4a;color:#93c2f9;border-color:#2e4975}
+:root[data-theme="dark"] .subPageKind.kindPractice{background:#1c2d4a;color:#93c2f9}
+:root[data-theme="dark"] .subPageKind.kindPage{background:#3f3014;color:#f4ca78}
+:root[data-theme="dark"] .subPageKind.kindCompare{background:#2c2247;color:#c3a6f7}
+:root[data-theme="dark"] .chromeStepBtn,:root[data-theme="dark"] .chromePill,:root[data-theme="dark"] .chromeIconBtn,
+:root[data-theme="dark"] .secTitleBtn,:root[data-theme="dark"] .outlineMoreBtn,:root[data-theme="dark"] .spineMiniBtn,
+:root[data-theme="dark"] .sectionTitle{background:#1e2b26;border-color:#2e423a;color:#d6e6df}
+:root[data-theme="dark"] .chromePill.on,:root[data-theme="dark"] .chromePill.syncOn,:root[data-theme="dark"] .chapterHeadActions .syncBtn.syncOn,
+:root[data-theme="dark"] .accent,:root[data-theme="dark"] .studyRow .on,:root[data-theme="dark"] .chipBtn.goalOn,
+:root[data-theme="dark"] .chipBtn.nextFirst,:root[data-theme="dark"] .togglePill.on{background:#183d30!important;border-color:#326e58!important;color:#68deb3!important}
+:root[data-theme="dark"] .chipBtn,:root[data-theme="dark"] .togglePill,:root[data-theme="dark"] .quizTypePill,
+:root[data-theme="dark"] .spineCleanItem,:root[data-theme="dark"] .spineDocItem,:root[data-theme="dark"] .outlineSourceChip{background:#1c2823;border-color:#2c3f37;color:#c9dcd3}
+:root[data-theme="dark"] .chipBtn:hover,:root[data-theme="dark"] .outlineSourceChip:hover,:root[data-theme="dark"] .topicChapItem:hover{background:#22382f;border-color:#3d7861;color:#68deb3}
+:root[data-theme="dark"] .quizTypePill.on,:root[data-theme="dark"] .spineCleanItem.isPicked,:root[data-theme="dark"] .spineDocItem.isPicked{background:#183a2e;border-color:#35735c;color:#7de0bc}
+:root[data-theme="dark"] .segTrack,:root[data-theme="dark"] .manageSubTabs,:root[data-theme="dark"] .practiceCatTabs,
+:root[data-theme="dark"] .importSegs,:root[data-theme="dark"] .chapterMatStrip{background:#111916;border-color:#25352f}
+:root[data-theme="dark"] .segBtn,:root[data-theme="dark"] .manageSubTabs button,:root[data-theme="dark"] .practiceCatTab,
+:root[data-theme="dark"] .matTab{color:#9cb2a8}
+:root[data-theme="dark"] .segBtn.on,:root[data-theme="dark"] .manageSubTabs button.on,:root[data-theme="dark"] .practiceCatTab.on,
+:root[data-theme="dark"] .matTab.on{background:#1f382e!important;color:#68deb3!important;border-color:#326652!important;box-shadow:none}
+:root[data-theme="dark"] .quizOption,:root[data-theme="dark"] .bankOpt{background:#151f1b;border-color:#293b34;color:var(--ink)}
+:root[data-theme="dark"] .quizOption:hover:not(.isLockedOpt):not(.isRightOpt):not(.isWrongOpt),
+:root[data-theme="dark"] .bankOpt:hover{background:#1d2e27;border-color:#3a6454}
+:root[data-theme="dark"] .quizOption:has(input:checked),:root[data-theme="dark"] .bankOpt.on{background:#17372c;border-color:#45c297}
+:root[data-theme="dark"] .quizOption.isRightOpt{background:#143a2b!important;border-color:#3fb384!important;color:#8ff0c8!important}
+:root[data-theme="dark"] .quizOption.isWrongOpt{background:#3d1d1c!important;border-color:#b85852!important;color:#f9b5b0!important}
+:root[data-theme="dark"] .ansRevealCard,:root[data-theme="dark"] .answerReveal,:root[data-theme="dark"] .answerKey{background:#16241f;border-color:#29493d}
+:root[data-theme="dark"] .ansSubBlock+.ansSubBlock,:root[data-theme="dark"] .ansOrigFigDetails,:root[data-theme="dark"] .ansRefsRow{border-top-color:#264237}
+:root[data-theme="dark"] .ansSubBlock.isWhy{background:#182722}
+:root[data-theme="dark"] .ansSubBlock.isMine{background:#151e1b}
+:root[data-theme="dark"] .ansSubLabel.isAnswer,:root[data-theme="dark"] .sourceLink,:root[data-theme="dark"] .citeChip,
+:root[data-theme="dark"] .slideFigurePill,:root[data-theme="dark"] .secNumBadge,:root[data-theme="dark"] .outlineIdxBadge,
+:root[data-theme="dark"] .metaKey,:root[data-theme="dark"] .emptyBadge,:root[data-theme="dark"] .courseConfigBadge{background:#183d30;color:#68deb3;border-color:#2b5c49}
+:root[data-theme="dark"] .ansSubLabel.isWhy,:root[data-theme="dark"] .bankTagHw{background:#1a2e45;color:#8bc1f7}
+:root[data-theme="dark"] .bankTagExam{background:#3d2218;color:#f5a582}
+:root[data-theme="dark"] .ansPitfallBox,:root[data-theme="dark"] .planStatus,:root[data-theme="dark"] .outlineFocus,
+:root[data-theme="dark"] .hwOrgWarnBox,:root[data-theme="dark"] .depthActionBar{background:#2d2413;border-color:#5f4a1f;color:#f2d28b}
+:root[data-theme="dark"] .ansPitfallTag{background:#4f3b13;color:#ffe09c}
+:root[data-theme="dark"] .lectureFooterBar,:root[data-theme="dark"] .quizFooterBar,:root[data-theme="dark"] .masteryBar,
+:root[data-theme="dark"] .officeUpgradeBar,:root[data-theme="dark"] .boxAddBankBar,:root[data-theme="dark"] .prefetchChip,
+:root[data-theme="dark"] .estStrip,:root[data-theme="dark"] .modalSpineSummary,:root[data-theme="dark"] .cfgSummaryStrip{background:#162821;border-color:#284d3f;color:#c2dfd2}
+:root[data-theme="dark"] .estStrip strong,:root[data-theme="dark"] .boxAddBankHint{color:#7de0bc}
+:root[data-theme="dark"] .markdown .slideRefMark{text-decoration-color:#45c297;background:linear-gradient(transparent 72%,#1a4637 0)}
+:root[data-theme="dark"] .markdown .slideRefMark:hover{background:#225c48;color:#ffffff}
+:root[data-theme="dark"] .quizPrompt table,:root[data-theme="dark"] .ansBlockBody table{background:#18231f}
+:root[data-theme="dark"] .quizPrompt thead th,:root[data-theme="dark"] .ansBlockBody thead th{background:#1d332b;color:#7de0bc}
+:root[data-theme="dark"] .quizPrompt th,:root[data-theme="dark"] .quizPrompt td,
+:root[data-theme="dark"] .ansBlockBody th,:root[data-theme="dark"] .ansBlockBody td{border-color:#2c4038}
+:root[data-theme="dark"] .quizPrompt pre,:root[data-theme="dark"] .ansBlockBody pre{background:#121a17;border-color:#283932}
+:root[data-theme="dark"] .boxSelChip,:root[data-theme="dark"] .msgBoxThumbTile{background:#1a2722;border-color:#2d423a}
+:root[data-theme="dark"] .boxSelAskInput{background:#141d1a;border-color:#2c3f37;color:var(--ink)}
+:root[data-theme="dark"] .boxSelTextChip,:root[data-theme="dark"] .msgBoxThumbText{color:#c9ddd4}
+:root[data-theme="dark"] .cramSheetCard{background:#16241f;border-color:#2a4d3f}
+:root[data-theme="dark"] .cramSheetBody{border-top-color:#28453a}
+:root[data-theme="dark"] .sectionPage.isStarredPage,:root[data-theme="dark"] .outlineCard.isImportantSection,
+:root[data-theme="dark"] .compactOutlineRow.isImportantSection,:root[data-theme="dark"] .noteCard.pinned{background:#252014;border-color:#6d5421}
+:root[data-theme="dark"] .paper{border-color:#2a3c35}
+:root[data-theme="dark"] .paper canvas{filter:brightness(.94)}
+:root[data-theme="dark"] .plainPaper,:root[data-theme="dark"] .richPaper,:root[data-theme="dark"] .slidePaper{background:#18221e;color:#dceae4}
+:root[data-theme="dark"] .richPaper h2,:root[data-theme="dark"] .richPaper h3,:root[data-theme="dark"] .slidePaper>h2:first-child{color:#6fd9b2;border-color:#2a3e36}
+/* Dark GitHub Markdown reader flow */
+:root[data-theme="dark"] .studyBody.isMdStream .sectionPage,:root[data-theme="dark"] .studyBody.isMdStream .paperFrame{background:#18221e!important;border-color:#293c34!important}
+:root[data-theme="dark"] .studyBody.isMdStream .pageCardHead{background:rgba(24,34,30,.94);border-color:#2d423a}
+:root[data-theme="dark"] .mdDocPaper.markdown-body{background:#18221e!important;color:#e3ede8!important}
+:root[data-theme="dark"] .mdDocPaper.markdown-body h1,:root[data-theme="dark"] .mdDocPaper.markdown-body h2{border-bottom-color:#293c35!important}
+:root[data-theme="dark"] .mdDocPaper.markdown-body pre{background:#111916!important;border-color:#273731}
+:root[data-theme="dark"] .mdDocPaper.markdown-body code:not(pre code){background:#202f29!important;color:#7de0bc!important}
+:root[data-theme="dark"] .mdDocPaper.markdown-body blockquote{color:#b7cbc2!important;background:#15221d;border-left-color:#3a7d64!important}
+:root[data-theme="dark"] .mdDocPaper.markdown-body table tr{background:#18221e!important;border-top-color:#2a3d36!important}
+:root[data-theme="dark"] .mdDocPaper.markdown-body table tr:nth-child(2n){background:#141d1a!important}
+:root[data-theme="dark"] .mdDocPaper.markdown-body table th,:root[data-theme="dark"] .mdDocPaper.markdown-body table td{border-color:#2c4038!important}
+:root[data-theme="dark"] .mdDocPaper.markdown-body details{background:#151f1b;border-color:#2b3e36}
+:root[data-theme="dark"] .mdDocPaper.markdown-body summary{color:#7de0bc}

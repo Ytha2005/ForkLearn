@@ -1,0 +1,91 @@
+appId: local.forklearn.desktop
+productName: ForkLearn
+copyright: Copyright © ForkLearn Contributors
+asar: false
+npmRebuild: false
+directories:
+  output: dist
+  buildResources: desktop
+files:
+  - "!node_modules/**/*"
+  - "*.js"
+  - "!*.mjs"
+  - "package.json"
+  - "desktop/main.js"
+  - "desktop/icon.png"
+  - "web/index.html"
+  - "web/theme-usage.js"
+  - "web/render.js"
+  - "web/app.js"
+  - "web/core.js"
+  - "web/style.css"
+  - "web/github-markdown.css"
+  - "web/study-lib.js"
+  - "web/office-view.js"
+  - "web/study.js"
+  - "web/study.css"
+  - "web/demo/**/*"
+  - "models/**/*"
+  - "node_modules/ppu-ocv/**/*"
+  - "node_modules/ppu-paddle-ocr/**/*"
+  - "node_modules/@napi-rs/**/*"
+  - "node_modules/@techstark/**/*"
+  - "node_modules/onnxruntime-common/**/*"
+  - "node_modules/onnxruntime-node/dist/**/*"
+  - "node_modules/onnxruntime-node/package.json"
+  - "node_modules/pdfjs-dist/build/pdf.mjs"
+  - "node_modules/pdfjs-dist/build/pdf.worker.min.mjs"
+  - "node_modules/pdfjs-dist/cmaps/**/*"
+  - "node_modules/pdfjs-dist/standard_fonts/**/*"
+  - "node_modules/pdfjs-dist/wasm/**/*"
+  - "node_modules/pdfjs-dist/LICENSE"
+  - "node_modules/katex/dist/katex.min.css"
+  - "node_modules/katex/dist/fonts/*.woff2"
+  - "!**/node_modules/*/{CHANGELOG.md,README.md,readme.md,test,tests,docs}"
+  - "!**/.DS_Store"
+extraMetadata:
+  main: desktop/main.js
+mac:
+  icon: desktop/icon.png
+  category: public.app-category.education
+  artifactName: "ForkLearn-${version}-mac-${arch}.${ext}"
+  files:
+    - from: "node_modules/onnxruntime-node/bin/napi-v6/darwin/${arch}"
+      to: "node_modules/onnxruntime-node/bin/napi-v6/darwin/${arch}"
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+  hardenedRuntime: true
+  gatekeeperAssess: false
+win:
+  icon: desktop/icon.ico
+  artifactName: "ForkLearn-${version}-win-${arch}-setup.${ext}"
+  files:
+    - from: "node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}"
+      to: "node_modules/onnxruntime-node/bin/napi-v6/win32/${arch}"
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: ForkLearn
+linux:
+  icon: desktop/icon.png
+  category: Education
+  files:
+    - from: "node_modules/onnxruntime-node/bin/napi-v6/linux/${arch}"
+      to: "node_modules/onnxruntime-node/bin/napi-v6/linux/${arch}"
+  target:
+    - target: AppImage
+      arch:
+        - x64

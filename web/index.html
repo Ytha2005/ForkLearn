@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ForkLearn · 学习主题</title>
+<link rel="stylesheet" href="/katex/katex.min.css">
+<link rel="stylesheet" href="github-markdown.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="study.css">
+</head>
+<body>
+<aside>
+  <div class="brand"><svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#126451"/><path d="M10 24V9m0 12c0-8 12-2 12-12" fill="none" stroke="white" stroke-width="2"/><g fill="#fff"><circle cx="10" cy="9" r="2.65"/><circle cx="10" cy="24" r="2.65"/></g><circle cx="22" cy="9" r="3.4" fill="#b7f5c5"/></svg>ForkLearn<button data-act="nav" data-icon="panel" title="收起会话树"></button></div>
+  <div class="switcher"><button id="topics">学习主题</button><button id="chats">会话</button></div>
+  <button class="primary online" data-act="new" data-icon="plus">新建会话</button>
+  <button class="border online" data-act="history" data-icon="book">从本地会话导入</button>
+  <button class="primary offline" data-act="import" data-icon="plus">导入会话</button>
+  <label class="search"><i data-icon="search"></i><input id="search" placeholder="搜索章节、课件、问答与习题" aria-label="全局搜索" autocomplete="off"><button type="button" id="clearSearch" class="clearSearchBtn" title="清空搜索（Esc）" aria-label="清空搜索" hidden>×</button><kbd id="searchKbd">/</kbd></label>
+  <div class="treeTitle">会话树 <span id="count"></span><button data-act="fold" title="折叠或展开全部" data-icon="fold"></button></div>
+  <nav id="tree"></nav>
+  <button class="online agentSettings" data-act="assistants" data-icon="gear">设置</button>
+  <div class="foot"><button data-icon="help" data-act="help">使用指南</button><button id="themeToggle" data-act="theme" title="切换浅色 / 深色模式" aria-label="切换主题"></button><span id="status"></span></div>
+</aside>
+<div id="navResizer" class="colResizer navResizer" title="拖动调整左侧栏宽度（双击恢复默认）"></div>
+<div id="shade" data-act="nav"></div>
+<main>
+  <div id="syncBanner" class="syncBanner" hidden></div>
+  <div id="globalProgress" class="globalProgress" hidden></div>
+  <header><button data-icon="panel" data-act="nav" id="toggle" title="会话树"></button><div id="crumb"></div>
+    <button data-act="outline" data-icon="list" id="outlineBtn" title="讲解目录与书签"><span>目录</span></button>
+    <button data-act="map" data-icon="tree" title="查看整棵对话树（Esc 返回）"><span>对话树</span></button>
+    <button data-act="export" data-icon="download" title="导出 Markdown 纪要或 JSON 备份"><span>导出</span></button>
+    <button data-act="menu" data-icon="more" title="管理当前节点"></button>
+  </header>
+  <div id="workspace"></div>
+</main>
+<button id="ask" data-act="branch" data-icon="branch" hidden>划词追问</button>
+<button id="highlight" hidden>标为重点</button>
+<button id="unclear" hidden title="先记下来，稍后在输入框上方的「待问」里逐个提问">标为不懂</button>
+<div id="toast" role="status" hidden></div>
+<dialog><form id="modal">
+  <div class="dialogTitle"><h2></h2><button type="button" data-icon="close" data-act="cancel" title="取消"></button></div>
+  <div id="body"></div>
+  <footer><button type="button" class="border" data-act="cancel">取消</button><button class="primary" id="ok">确定</button></footer>
+</form></dialog>
+<script src="theme-usage.js"></script>
+<script src="render.js"></script>
+<script src="core.js"></script>
+<script src="study-lib.js"></script>
+<script src="demo/study-demo.js"></script>
+<script src="study.js"></script>
+<script src="app.js"></script>
+</body></html>

@@ -1,0 +1,10 @@
+ForkLearn.app/
+.DS_Store
+node_modules/
+dist/
+release/
+*.dmg
+*.exe
+*.blockmap
+*.flpatch
+site/*.zip

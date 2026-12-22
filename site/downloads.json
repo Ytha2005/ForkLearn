@@ -1,0 +1,64 @@
+{
+  "version": "1.0.0",
+  "releaseDate": "2026-12-22",
+  "githubRepo": "Ytha2005/forklearn",
+  "files": {
+    "macArm64": {
+      "label": "macOS 版",
+      "arch": "Apple Silicon · .dmg",
+      "file": "ForkLearn-1.0.0-mac-arm64.dmg",
+      "size": "约 198 MB"
+    },
+    "winSetup": {
+      "label": "Windows 版",
+      "arch": "Windows 10/11 x64 · .exe",
+      "file": "ForkLearn-1.0.0-win-x64-setup.exe",
+      "size": "约 187 MB"
+    }
+  },
+  "speedTest": {
+    "githubProbeUrl": "https://github.com/favicon.ico",
+    "githubFastThresholdMs": 1100,
+    "freeMarginMs": 350,
+    "freeRatio": 1.35,
+    "timeoutMs": 1600
+  },
+  "channels": [
+    {
+      "id": "cn",
+      "name": "国内高速下载",
+      "ready": false,
+      "mirrors": [
+        {
+          "id": "cnfree",
+          "name": "国内免费节点",
+          "free": true,
+          "probeUrl": "",
+          "baseUrl": "",
+          "ready": false
+        },
+        {
+          "id": "obs",
+          "name": "华为云 OBS",
+          "free": false,
+          "probeUrl": "",
+          "baseUrl": "",
+          "ready": false
+        }
+      ]
+    },
+    {
+      "id": "github",
+      "name": "GitHub Releases",
+      "baseUrl": "https://github.com/Ytha2005/forklearn/releases/download/v1.0.0",
+      "releasePage": "https://github.com/Ytha2005/forklearn/releases/latest",
+      "ready": false
+    },
+    {
+      "id": "pan",
+      "name": "备用网盘",
+      "shareUrl": "",
+      "ready": false
+    }
+  ]
+}

@@ -1,0 +1,244 @@
+'use strict'
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const http=require('node:http')
+const {generateKeyPairSync,sign:cryptoSign}=require('node:crypto')
+const {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync}=require('node:fs')
+const {tmpdir}=require('node:os')
+const {join}=require('node:path')
+const {gzipSync}=require('node:zlib')
+
+const {
+  compareSemver,
+  isAllowedPatchPath,
+  isSafeRemoteUrl,
+  collectPatchFiles,
+  packHotPatch,
+  unpackHotPatch,
+  readUpdateState,
+  prepareBootTarget,
+  markBootHealthy,
+  rollbackActiveUpdate,
+  checkForHotUpdate,
+  downloadAndInstallHotUpdate
+}=require('../hot-updater')
+const {createServer}=require('../server')
+
+const repoRoot=join(__dirname,'..')
+
+function makeSampleFiles(version='1.0.1'){
+  return [
+    {path:'package.json',data:Buffer.from(JSON.stringify({name:'forklearn',version}),'utf8')},
+    {path:'server.js',data:Buffer.from(`'use strict'\nconsole.log('ForkLearn mock ${version}')\n`,'utf8')},
+    {path:'web/index.html',data:Buffer.from(`<!doctype html><title>ForkLearn ${version}</title>`,'utf8')},
+    {path:'web/app.js',data:Buffer.from(`window.__FL_VER='${version}'`,'utf8')}
+  ]
+}
+
+test('hot-updater: 真实项目补丁打包体积 < 2.5 MB 且解包字节完全一致',()=>{
+  const tmp=mkdtempSync(join(tmpdir(),'fl-patch-real-'))
+  try{
+    const files=collectPatchFiles(repoRoot,{includeDemoPdf:false})
+    assert.ok(files.some(f=>f.path==='server.js'))
+    assert.ok(files.some(f=>f.path==='web/app.js'))
+    assert.ok(files.some(f=>f.path==='web/demo/study-demo.js'))
+    assert.ok(!files.some(f=>/\.pdf$/i.test(f.path)),'默认补丁不重复携带大体积示范 PDF')
+
+    const pkg=JSON.parse(readFileSync(join(repoRoot,'package.json'),'utf8'))
+    const packed=packHotPatch({version:pkg.version,minShellVersion:'1.0.0',files})
+    assert.ok(packed.size<2.5*1024*1024,`热更补丁体积应小于 2.5 MB，实际 ${(packed.size/1024/1024).toFixed(2)} MB`)
+
+    const outDir=join(tmp,'unpacked')
+    const res=unpackHotPatch(packed.buffer,outDir,{expectedSha256:packed.sha256,expectedVersion:pkg.version})
+    assert.equal(res.version,pkg.version)
+    assert.equal(res.fileCount,files.length)
+    assert.equal(readFileSync(join(outDir,'web','app.js'),'utf8'),readFileSync(join(repoRoot,'web','app.js'),'utf8'))
+  }finally{rmSync(tmp,{recursive:true,force:true})}
+})
+
+test('hot-updater: 安全校验拦截路径穿越、篡改、明文 HTTP 与 Ed25519 伪造签名',()=>{
+  assert.equal(compareSemver('1.0.1','1.0.0')>0,true)
+  assert.equal(compareSemver('1.10.0','1.2.0')>0,true)
+  assert.equal(compareSemver('1.0.0','1.0.0'),0)
+
+  // Path allowlist
+  assert.equal(isAllowedPatchPath('server.js'),true)
+  assert.equal(isAllowedPatchPath('web/demo/study-demo.js'),true)
+  assert.equal(isAllowedPatchPath('../evil.js'),false)
+  assert.equal(isAllowedPatchPath('/etc/passwd'),false)
+  assert.equal(isAllowedPatchPath('C:\\Windows\\a.js'),false)
+  assert.equal(isAllowedPatchPath('web/../desktop/main.js'),false)
+  assert.equal(isAllowedPatchPath('desktop/main.js'),false)
+  assert.equal(isAllowedPatchPath('node_modules/a/index.js'),false)
+
+  // Remote URL safety
+  assert.equal(isSafeRemoteUrl('https://github.com/a/b'),true)
+  assert.equal(isSafeRemoteUrl('http://evil.example/patch.flpatch'),false)
+  assert.equal(isSafeRemoteUrl('http://127.0.0.1:4818/update.json',{allowLocalHttp:false}),false)
+  assert.equal(isSafeRemoteUrl('http://127.0.0.1:4818/update.json',{allowLocalHttp:true}),true)
+
+  const tmp=mkdtempSync(join(tmpdir(),'fl-patch-sec-'))
+  try{
+    const packed=packHotPatch({version:'1.0.1',minShellVersion:'1.0.0',files:makeSampleFiles('1.0.1')})
+    // Whole-file SHA-256 mismatch
+    assert.throws(()=>unpackHotPatch(packed.buffer,join(tmp,'bad-sha'),{expectedSha256:'0'.repeat(64)}),/SHA-256/)
+
+    // Tampered single byte inside gzip stream (re-gzipped with forged inner content)
+    const tampered=Buffer.from(packed.buffer)
+    tampered[tampered.length-1]^=0xff
+    assert.throws(()=>unpackHotPatch(tampered,join(tmp,'corrupt')),/解压失败|损坏|校验/)
+
+    // Forged malicious path header
+    const badHdr=Buffer.from(JSON.stringify({format:'forklearn-hot-patch-v1',version:'1.0.1',minShellVersion:'1.0.0',files:[{path:'../pwn.js',size:1,sha256:''}]}))
+    const len=Buffer.alloc(4); len.writeUInt32BE(badHdr.length,0)
+    const badGz=gzipSync(Buffer.concat([Buffer.from('FLPATCH1'),len,badHdr,Buffer.from('x')]))
+    assert.throws(()=>unpackHotPatch(badGz,join(tmp,'trav')),/非法路径/)
+
+    // Ed25519 valid & invalid signature
+    const {publicKey,privateKey}=generateKeyPairSync('ed25519')
+    const pubPem=publicKey.export({type:'spki',format:'pem'}).toString()
+    const goodSig=cryptoSign(null,packed.buffer,privateKey).toString('base64')
+    const okOut=unpackHotPatch(packed.buffer,join(tmp,'sig-ok'),{expectedSha256:packed.sha256,publicKeyPem:pubPem,signature:goodSig})
+    assert.equal(okOut.version,'1.0.1')
+    assert.throws(()=>unpackHotPatch(packed.buffer,join(tmp,'sig-bad'),{expectedSha256:packed.sha256,publicKeyPem:pubPem,signature:Buffer.alloc(64).toString('base64')}),/数字签名/)
+  }finally{rmSync(tmp,{recursive:true,force:true})}
+})
+
+test('hot-updater: 多镜像自动故障转移、底层版本门控、自动崩溃回滚与新版全量包覆盖',async()=>{
+  const tmp=mkdtempSync(join(tmpdir(),'fl-patch-flow-'))
+  const baseRoot=join(tmp,'base')
+  const updatesDir=join(tmp,'updates')
+  mkdirSync(baseRoot,{recursive:true})
+  writeFileSync(join(baseRoot,'package.json'),JSON.stringify({name:'forklearn',version:'1.0.0'}))
+  writeFileSync(join(baseRoot,'server.js'),'// base 1.0.0')
+
+  const p101=packHotPatch({version:'1.0.1',minShellVersion:'1.0.0',files:makeSampleFiles('1.0.1')})
+  const p102=packHotPatch({version:'1.0.2',minShellVersion:'1.0.0',files:makeSampleFiles('1.0.2')})
+  const p200=packHotPatch({version:'2.0.0',minShellVersion:'2.0.0',files:makeSampleFiles('2.0.0')})
+
+  let activeManifest=null
+  const srv=http.createServer((req,res)=>{
+    if(req.url.startsWith('/update.json')){
+      res.writeHead(200,{'Content-Type':'application/json'})
+      return res.end(JSON.stringify(activeManifest))
+    }
+    if(req.url==='/mirror-fail.flpatch'){res.writeHead(502);return res.end('bad gateway')}
+    if(req.url==='/p101.flpatch'){res.writeHead(200);return res.end(p101.buffer)}
+    if(req.url==='/p102.flpatch'){res.writeHead(200);return res.end(p102.buffer)}
+    res.writeHead(404);res.end()
+  })
+  await new Promise(ok=>srv.listen(0,'127.0.0.1',ok))
+  const port=srv.address().port
+  const baseUrl=`http://127.0.0.1:${port}`
+
+  try{
+    // 1. Mirror failover: first URL 502 -> automatically falls back to second URL and installs 1.0.1!
+    activeManifest={
+      version:'1.0.1',minShellVersion:'1.0.0',notes:'修复公式换行',
+      patch:{size:p101.size,sha256:p101.sha256,urls:[`${baseUrl}/mirror-fail.flpatch`,`${baseUrl}/p101.flpatch`]}
+    }
+    const chk1=await checkForHotUpdate({currentVersion:'1.0.0',shellVersion:'1.0.0',updatesDir,manifestUrls:[`${baseUrl}/update.json`],allowLocalHttp:true})
+    assert.equal(chk1.available,true)
+    assert.equal(chk1.mode,'hot')
+
+    const inst1=await downloadAndInstallHotUpdate({checkResult:chk1,updatesDir,shellVersion:'1.0.0',allowLocalHttp:true})
+    assert.equal(inst1.version,'1.0.1')
+    assert.equal(inst1.usedUrl,`${baseUrl}/p101.flpatch`)
+
+    // Boot picks 1.0.1 and marks healthy
+    const b1=prepareBootTarget({baseRoot,updatesDir,shellVersion:'1.0.0'})
+    assert.equal(b1.isHotPatched,true)
+    assert.equal(b1.version,'1.0.1')
+    markBootHealthy({updatesDir,activeVersion:'1.0.1'})
+    assert.equal(readUpdateState(updatesDir).pendingVersion,'')
+
+    // 2. Install 1.0.2, simulate crash -> automatic rollback to 1.0.1 and quarantine 1.0.2!
+    activeManifest={
+      version:'1.0.2',minShellVersion:'1.0.0',
+      patch:{size:p102.size,sha256:p102.sha256,urls:[`${baseUrl}/p102.flpatch`]}
+    }
+    const chk2=await checkForHotUpdate({currentVersion:'1.0.1',shellVersion:'1.0.0',updatesDir,manifestUrls:[`${baseUrl}/update.json`],allowLocalHttp:true})
+    await downloadAndInstallHotUpdate({checkResult:chk2,updatesDir,shellVersion:'1.0.0',allowLocalHttp:true})
+    const fb=rollbackActiveUpdate({updatesDir,failedVersion:'1.0.2',baseRoot,shellVersion:'1.0.0'})
+    assert.equal(fb.version,'1.0.1')
+    assert.equal(fb.isHotPatched,true)
+    assert.ok(readUpdateState(updatesDir).badVersions.includes('1.0.2'))
+    // Next check for quarantined 1.0.2 recommends full package instead of looping broken hot-patch
+    const chk2Again=await checkForHotUpdate({currentVersion:'1.0.1',shellVersion:'1.0.0',updatesDir,manifestUrls:[`${baseUrl}/update.json`],allowLocalHttp:true})
+    assert.equal(chk2Again.mode,'full')
+
+    // 3. minShellVersion > shellVersion -> mode: 'full' (refuses incompatible hot-patch)
+    activeManifest={
+      version:'2.0.0',minShellVersion:'2.0.0',
+      patch:{size:p200.size,sha256:p200.sha256,urls:[`${baseUrl}/p102.flpatch`]}
+    }
+    const chk200=await checkForHotUpdate({currentVersion:'1.0.1',shellVersion:'1.0.0',updatesDir,manifestUrls:[`${baseUrl}/update.json`],allowLocalHttp:true})
+    assert.equal(chk200.available,true)
+    assert.equal(chk200.mode,'full')
+
+    // 4. User later installs a newer full installer v1.1.0 -> supersedes old v1.0.1 overlay!
+    const bUpgraded=prepareBootTarget({baseRoot,updatesDir,shellVersion:'1.1.0'})
+    assert.equal(bUpgraded.isHotPatched,false)
+    assert.equal(bUpgraded.version,'1.1.0')
+    assert.equal(bUpgraded.root,baseRoot)
+  }finally{
+    srv.close()
+    rmSync(tmp,{recursive:true,force:true})
+  }
+})
+
+test('server.js /api/update/* 接口闭环：status -> check -> apply 触发安全重启回调',async()=>{
+  const tmp=mkdtempSync(join(tmpdir(),'fl-patch-srv-'))
+  const updatesDir=join(tmp,'updates')
+  const p105=packHotPatch({version:'1.0.5',minShellVersion:'1.0.0',files:makeSampleFiles('1.0.5')})
+  let restartedVersion=''
+
+  const mockFetch=async(url)=>{
+    if(String(url).includes('update.json')) return {ok:true,status:200,json:async()=>({version:'1.0.5',minShellVersion:'1.0.0',notes:'测试热更',patch:{size:p105.size,sha256:p105.sha256,urls:['http://127.0.0.1:9/p.flpatch']}})}
+    return {ok:true,status:200,arrayBuffer:async()=>p105.buffer.buffer.slice(p105.buffer.byteOffset,p105.buffer.byteOffset+p105.buffer.byteLength)}
+  }
+
+  const appSrv=createServer(async()=>({text:'ok'}),{list:()=>[],get:()=>null},{status:()=>({}),set:()=>{}},{
+    backupDir:tmp,
+    workspaces:join(tmp,'ws'),
+    directFetch:mockFetch,
+    appVersion:'1.0.0',
+    shellVersion:'1.0.0',
+    updatesDir,
+    updateManifestUrls:['http://127.0.0.1:9/update.json'],
+    onRestartForUpdate:v=>{restartedVersion=v}
+  })
+  await new Promise(ok=>appSrv.listen(0,'127.0.0.1',ok))
+  const port=appSrv.address().port
+  const post=async(path,body='{}')=>{
+    const r=await fetch(`http://127.0.0.1:${port}${path}`,{
+      method:'POST',
+      headers:{'X-ForkLearn-Agent':'api','Origin':`http://127.0.0.1:${port}`,'Content-Type':'text/plain'},
+      body
+    })
+    return {status:r.status,data:await r.json()}
+  }
+  try{
+    const st=await post('/api/update/status')
+    assert.equal(st.status,200)
+    assert.equal(st.data.version,'1.0.0')
+    assert.equal(st.data.canHotUpdate,true)
+
+    const chk=await post('/api/update/check')
+    assert.equal(chk.status,200)
+    assert.equal(chk.data.available,true)
+    assert.equal(chk.data.mode,'hot')
+    assert.equal(chk.data.latestVersion,'1.0.5')
+
+    const appRes=await post('/api/update/apply',JSON.stringify({restart:true}))
+    assert.equal(appRes.status,200)
+    assert.equal(appRes.data.version,'1.0.5')
+    assert.equal(appRes.data.restarting,true)
+    assert.ok(existsSync(join(updatesDir,'v-1.0.5','server.js')))
+    await new Promise(r=>setTimeout(r,400))
+    assert.equal(restartedVersion,'1.0.5')
+  }finally{
+    appSrv.close()
+    rmSync(tmp,{recursive:true,force:true})
+  }
+})

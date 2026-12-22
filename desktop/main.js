@@ -1,0 +1,290 @@
+'use strict'
+// ForkLearn desktop shell: boots server.js from a verified userData hot-update overlay
+// (if newer than the installed shell) with automatic crash rollback, and shows it in one window.
+const {app,BrowserWindow,Menu,dialog,shell,session,safeStorage,nativeTheme}=require('electron')
+const {fork}=require('node:child_process')
+const {join,delimiter}=require('node:path')
+const {tmpdir}=require('node:os')
+const {randomUUID}=require('node:crypto')
+const {existsSync,readFileSync,writeFileSync}=require('node:fs')
+
+const smoke=process.argv.includes('--smoke')
+const envPort=Number(process.env.FORKLEARN_PORT||0)
+// Fixed port: the page's saved trees live in the origin's IndexedDB, so the port must not change.
+const port=envPort>1024&&envPort<65535?envPort:(smoke?14818:4818)
+const origin=`http://127.0.0.1:${port}`
+const baseRoot=existsSync(join(__dirname,'server.js'))?__dirname:join(__dirname,'..')
+const shellVersion=(()=>{try{return JSON.parse(readFileSync(join(baseRoot,'package.json'),'utf8')).version||'1.0.0'}catch{return '1.0.0'}})()
+const {initDesktopVaultKey}=require(join(baseRoot,'vault.js'))
+const {renderOfficeToPdfInElectron}=require(join(baseRoot,'office-pdf.js'))
+const {
+  DEFAULT_MANIFEST_URLS,
+  prepareBootTarget,
+  markBootHealthy,
+  rollbackActiveUpdate,
+  checkForHotUpdate,
+  downloadAndInstallHotUpdate
+}=require(join(baseRoot,'hot-updater.js'))
+
+app.setName('ForkLearn')
+if(process.env.FORKLEARN_APP_DATA) app.setPath('appData',process.env.FORKLEARN_APP_DATA)
+// Keep Chromium's profile apart from ForkLearn's own data folder.
+app.setPath('userData',join(app.getPath('appData'),'ForkLearn','shell'))
+const updatesDir=process.env.FORKLEARN_UPDATES_DIR||join(app.getPath('appData'),'ForkLearn','updates')
+
+let server=null, win=null, quitting=false, serverRestarts=0, vaultKeyHex=''
+let activeTarget=smoke
+  ?{root:baseRoot,version:shellVersion,shellVersion,isHotPatched:false,rolledBackFrom:''}
+  :prepareBootTarget({baseRoot,updatesDir,shellVersion})
+const boundsFile=()=>join(app.getPath('userData'),'window.json')
+
+function fail(reason) {
+  if(quitting) return
+  quitting=true
+  if(smoke) console.log('Smoke test failed: '+reason)
+  else dialog.showErrorBox('无法启动 ForkLearn',reason)
+  server?.kill()
+  app.exit(1)
+}
+
+function relaunchForUpdate() {
+  quitting=true
+  try { server?.kill() } catch {}
+  app.relaunch()
+  app.exit(0)
+}
+
+function start(attempt=0) {
+  return new Promise((ok,bad)=>{
+    const target=activeTarget
+    const baseNodeModules=join(baseRoot,'node_modules')
+    const nodePath=[baseNodeModules,process.env.NODE_PATH].filter(Boolean).join(delimiter)
+    server=fork(join(target.root,'server.js'),[],{
+      cwd:target.root,
+      silent:true,
+      env:{
+        ...process.env,
+        PORT:String(port),
+        ELECTRON_RUN_AS_NODE:'1',
+        FORKLEARN_BASE_ROOT:baseRoot,
+        FORKLEARN_ACTIVE_ROOT:target.root,
+        FORKLEARN_SHELL_VERSION:shellVersion,
+        FORKLEARN_UPDATES_DIR:updatesDir,
+        NODE_PATH:nodePath
+      }
+    })
+    let ready=false, log=''
+    const sendInit=()=>{
+      try { server?.send({type:'init-desktop',vaultKeyHex,hasBuiltinOffice:true}) } catch {}
+    }
+    server.on('message',async msg=>{
+      if(msg?.type==='server-boot') return sendInit()
+      if(msg?.type==='relaunch-for-update') return relaunchForUpdate()
+      if(msg?.type==='office-render-pdf'&&msg.id) {
+        try {
+          const pdfBuf=await renderOfficeToPdfInElectron({
+            BrowserWindow,session,
+            jobUrl:msg.jobUrl,inPath:msg.inPath,ext:msg.ext,timeoutMs:msg.timeoutMs
+          })
+          const outPath=join(tmpdir(),'fl-ipc-pdf-'+randomUUID().slice(0,10)+'.pdf')
+          writeFileSync(outPath,pdfBuf,{mode:0o600})
+          server?.send({type:'office-render-pdf-done',id:msg.id,ok:true,pdfPath:outPath})
+        } catch(err) {
+          server?.send({type:'office-render-pdf-done',id:msg.id,ok:false,error:err?.message||'内置渲染失败',code:err?.code||''})
+        }
+      }
+    })
+    server.stdout.on('data',d=>{
+      if(!ready&&String(d).includes('ForkLearn')){
+        ready=true
+        if(!smoke) markBootHealthy({updatesDir,activeVersion:target.version})
+        ok()
+      }
+    })
+    server.stderr.on('data',d=>{log=(log+d).slice(-2000)})
+    server.on('exit',()=>{
+      if(quitting) return
+      const addrBusy=/EADDRINUSE/.test(log)
+      const why=addrBusy?`端口 ${port} 已被占用，请先退出旧版 ForkLearn。`:'本地服务已退出。'+(log?'\n\n'+log.trim().split('\n').slice(-6).join('\n'):'')
+      if(!ready) {
+        // Automatic same-launch rollback: if a newly applied hot-update crashes before listening,
+        // quarantine it and immediately boot from the previous healthy version / built-in shell.
+        if(!addrBusy&&target.isHotPatched&&attempt<2) {
+          const fb=rollbackActiveUpdate({updatesDir,failedVersion:target.version,baseRoot,shellVersion})
+          activeTarget={...fb,shellVersion,rolledBackFrom:target.version}
+          return start(attempt+1).then(ok,bad)
+        }
+        return bad(new Error(why))
+      }
+      if(!smoke&&!addrBusy&&serverRestarts<3) {
+        serverRestarts++
+        setTimeout(()=>{
+          if(quitting) return
+          start().then(()=>{serverRestarts=Math.max(0,serverRestarts-1)}).catch(e=>fail(e.message))
+        },450)
+        return
+      }
+      fail(why)
+    })
+  })
+}
+
+// Links leave the app: web pages and Codex thread links open in the system.
+function external(url) {
+  try {
+    const u=new URL(url)
+    if(['http:','https:'].includes(u.protocol)&&u.origin!==origin) return shell.openExternal(url)
+    if(u.protocol==='codex:'&&u.host==='threads'&&/^[0-9a-f-]{36}$/i.test(u.pathname.slice(1))) return shell.openExternal(url)
+  } catch {}
+}
+
+function menu() {
+  const dev=!app.isPackaged
+  const isMac=process.platform==='darwin'
+  const template=[
+    ...(isMac?[{label:'ForkLearn',submenu:[{role:'about',label:'关于 ForkLearn'},{type:'separator'},
+      {role:'hide',label:'隐藏 ForkLearn'},{role:'hideOthers',label:'隐藏其他'},{role:'unhide',label:'全部显示'},
+      {type:'separator'},{role:'quit',label:'退出 ForkLearn'}]}]:[{label:'文件',submenu:[{role:'quit',label:'退出 ForkLearn'}]}]),
+    {label:'编辑',submenu:[{role:'undo',label:'撤销'},{role:'redo',label:'重做'},{type:'separator'},
+      {role:'cut',label:'剪切'},{role:'copy',label:'复制'},{role:'paste',label:'粘贴'},{role:'selectAll',label:'全选'}]},
+    {label:'显示',submenu:[{role:'resetZoom',label:'实际大小'},{role:'zoomIn',label:'放大'},{role:'zoomOut',label:'缩小'},
+      {type:'separator'},{role:'togglefullscreen',label:'全屏'},
+      ...(dev?[{type:'separator'},{role:'reload',label:'重新载入'},{role:'toggleDevTools',label:'开发者工具'}]:[])]},
+    {label:'窗口',submenu:[{role:'minimize',label:'最小化'},...(isMac?[{role:'zoom',label:'缩放'}]:[]),{role:'close',label:'关闭'}]}
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+function setupHotUpdater() {
+  if(smoke||(!app.isPackaged&&!process.env.FORKLEARN_UPDATE_URL)||process.env.FORKLEARN_DISABLE_AUTO_CHECK==='1') return
+  const envUrl=String(process.env.FORKLEARN_UPDATE_URL||'').trim()
+  const manifestUrls=envUrl?envUrl.split(',').map(s=>s.trim()).filter(Boolean):DEFAULT_MANIFEST_URLS
+  const allowLocalHttp=Boolean(envUrl)
+  setTimeout(async()=>{
+    try{
+      if(quitting||!win||win.isDestroyed()) return
+      const info=await checkForHotUpdate({
+        currentVersion:activeTarget.version,
+        shellVersion,
+        updatesDir,
+        manifestUrls,
+        allowLocalHttp
+      })
+      if(!info.available||quitting||!win||win.isDestroyed()) return
+      if(info.mode==='hot') {
+        const mb=info.size?`（增量补丁仅 ${(info.size/1024/1024).toFixed(1)} MB）`:''
+        const res=await dialog.showMessageBox(win,{
+          type:'info',
+          title:'发现 ForkLearn 新版本',
+          message:`发现新版本 v${info.latestVersion} ${mb}`,
+          detail:(info.notes?info.notes+'\n\n':'')+'支持秒级增量更新，无需重新下载完整安装包。',
+          buttons:['立即更新并重启','稍后'],
+          defaultId:0
+        })
+        if(res.response===0) {
+          await downloadAndInstallHotUpdate({checkResult:info,updatesDir,shellVersion,allowLocalHttp})
+          relaunchForUpdate()
+        }
+      } else if(info.mode==='full') {
+        const res=await dialog.showMessageBox(win,{
+          type:'info',
+          title:'发现 ForkLearn 重要更新',
+          message:`有可用新版本 v${info.latestVersion}`,
+          detail:(info.notes?info.notes+'\n\n':'')+(info.reason||'该版本包含底层引擎升级，请前往官网下载最新安装包。'),
+          buttons:['前往官网下载','稍后'],
+          defaultId:0
+        })
+        if(res.response===0&&info.fullDownloadUrl) external(info.fullDownloadUrl)
+      }
+    } catch {}
+  },12000)
+}
+
+function open() {
+  let bounds={width:1340,height:850}
+  try {bounds={...bounds,...JSON.parse(readFileSync(boundsFile(),'utf8'))}} catch {}
+  const ses=smoke?session.fromPartition('smoke'):session.defaultSession
+  // Only clipboard writes (the 复制 buttons); no camera, location, notifications and so on.
+  ses.setPermissionRequestHandler((_wc,perm,done)=>done(perm==='clipboard-sanitized-write'))
+  const bg=nativeTheme.shouldUseDarkColors?'#0f1412':'#ffffff'
+  const iconPath=join(baseRoot,'desktop','icon.png')
+  win=new BrowserWindow({...bounds,minWidth:720,minHeight:510,title:'ForkLearn',show:!smoke&&process.env.FORKLEARN_HEADLESS!=='1',
+    ...(process.platform!=='darwin'&&existsSync(iconPath)?{icon:iconPath}:{}),
+    backgroundColor:bg,webPreferences:{session:ses,contextIsolation:true,nodeIntegration:false,sandbox:true}})
+  win.webContents.setWindowOpenHandler(({url})=>{external(url);return {action:'deny'}})
+  win.webContents.on('will-navigate',(e,url)=>{if(!url.startsWith(origin+'/')){e.preventDefault();external(url)}})
+  win.on('close',()=>{if(!smoke) try {writeFileSync(boundsFile(),JSON.stringify(win.getBounds()))} catch {}})
+  win.webContents.on('did-fail-load',(_e,code,desc)=>{if(code!==-3) fail('页面加载失败：'+desc)})
+  if(smoke) win.webContents.once('did-finish-load',check)
+  win.loadURL(origin+'/')
+}
+
+// Packaged-app check: defaults to Study Topics (学习主题), switches cleanly to 会话, and verifies PDF/WASM/OCR.
+function check() {
+  setTimeout(async()=>{
+    try {
+      const studyDefault=await win.webContents.executeJavaScript(`!!document.querySelector('#topics.on') && !!document.querySelector('.learning')`)
+      if(!studyDefault) return fail('study-default')
+      const ok=await win.webContents.executeJavaScript(`(()=>{
+        document.querySelector('#chats').click()
+        return document.querySelectorAll('.row').length === 15 && !!document.querySelector('.markdown pre code')
+      })()`)
+      if(!ok) return fail('render')
+      // Exercise the packaged assets and OCR backend without prompting an assistant.
+      const studyOK=await win.webContents.executeJavaScript('('+studyCheck.toString()+')()')
+      if(studyOK!==true)return fail('study:'+(typeof studyOK==='string'?studyOK:'fail'))
+      console.log('ForkLearn desktop smoke passed (chat, study, PDF, OCR)')
+      quitting=true; server?.kill(); app.exit(0)
+    } catch(e) {fail(e.message)}
+  },800)
+}
+
+async function studyCheck(){
+  const get=sel=>document.querySelector(sel)
+  if(get('dialog[open]')) get('dialog[open]').close()
+  get('#topics').click()
+  get('aside [data-act=new]').click()
+  get('#body input').value='合成主题'
+  get('#ok').click()
+  if(!get('.learning')||!get('.pane .topicOverviewCard')||get('.pane .composer')||!window.StudyLib)
+    return 'dom-overview:'+JSON.stringify({dlg:!!get('dialog[open]'),learning:!!get('.learning'),overview:!!get('.pane .topicOverviewCard'),composer:!!get('.pane .composer'),StudyLib:!!window.StudyLib})
+  // Verify KaTeX HTML font rendering, CJK/math bold fix (including bold inside slide-ref links), sanitized HTML visual cards (zero XSS), and inline bitfield SVG in real DOM.
+  const probe=window.renderStudy({text:'值域校验：**归零制（RZ）**与**$n$位地址**、$[E]_{\\text{移}} \\in [0, 2^{k+1}-1]$、**[相联存储器（CAM）](#ref-1)**及[总线是**共享的传输介质**](#ref-3)\n\n{{bitfield: 操作码(8位); 偏移量(8位)}}\n\n{{visual: <div style="display:flex;gap:8px" onclick="alert(1)"><script>window.__xss=1</script><span>映射表</span></div>}}'})
+  const strongs=[...probe.querySelectorAll('strong')].map(s=>s.textContent)
+  if(strongs.length<4||(probe.textContent||'').includes('**'))return 'markdown-bold'
+  if(!probe.querySelector('a.slideRefMark strong')||!probe.querySelector('.katex'))return 'katex-or-ref'
+  if(!probe.querySelector('.studyDiagram.is-bitfield svg'))return 'bitfield'
+  const vis=probe.querySelector('.studyDiagram.is-visual .visualInner')
+  if(!vis||vis.querySelector('script')||vis.querySelector('[onclick]')||window.__xss)return 'visual-xss'
+  const source=await fetch('/pdf/build/pdf.mjs')
+  const worker=await fetch('/pdf/build/pdf.worker.min.mjs')
+  const jbig2=await fetch('/pdf/wasm/jbig2.wasm')
+  const katexCss=await fetch('/katex/katex.min.css')
+  const katexFont=await fetch('/katex/fonts/KaTeX_Main-Regular.woff2')
+  if(!source.ok||!worker.ok||!jbig2.ok||!katexCss.ok||!katexFont.ok)return 'static-assets'
+  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d')
+  canvas.width=820;canvas.height=160
+  ctx.fillStyle='white';ctx.fillRect(0,0,820,160)
+  ctx.fillStyle='black';ctx.font='52px sans-serif';ctx.fillText('矩阵运算练习',40,92)
+  const response=await fetch('/api/ocr',{method:'POST',body:await new Promise(ok=>canvas.toBlob(ok)),
+    headers:{'X-ForkLearn-Agent':'api','Content-Type':'image/png'}})
+  if(!response.ok)return 'ocr-http-'+response.status+':'+(await response.text()).slice(0,180)
+  const ocrData=await response.json()
+  return (ocrData.lines||[]).some(l=>l.text.includes('矩阵'))?true:'ocr-miss:'+JSON.stringify((ocrData.lines||[]).map(l=>l.text))
+}
+
+if(!smoke&&!envPort&&!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus()}})
+  app.on('before-quit',()=>{quitting=true;server?.kill()})
+  app.on('window-all-closed',()=>app.quit())
+  app.on('activate',()=>{if(!win&&!quitting)open()})
+  app.whenReady().then(async()=>{
+    menu()
+    if(!smoke) {
+      try { vaultKeyHex=(await initDesktopVaultKey(safeStorage,app.getPath('userData')))||'' } catch {}
+    }
+    if(smoke) setTimeout(()=>fail('timeout'),35000)
+    return start()
+  }).then(()=>{open();setupHotUpdater()}).catch(e=>fail(e.message))
+}

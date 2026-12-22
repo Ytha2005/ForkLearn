@@ -1,0 +1,13 @@
+{
+  "version": "1.0.0",
+  "minShellVersion": "1.0.0",
+  "publishedAt": "2026-12-22",
+  "notes": "ForkLearn v1.0.0 正式版",
+  "patch": {
+    "file": "ForkLearn-1.0.0-patch.flpatch",
+    "size": 0,
+    "sha256": "",
+    "urls": []
+  },
+  "fullDownloadUrl": "https://forklearn.ythqwq.xyz/#download"
+}
