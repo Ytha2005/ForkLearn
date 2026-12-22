@@ -1,0 +1,56 @@
+name: Sync Release Notes
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "CHANGELOG.md"
+      - "scripts/extract-changelog.js"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    name: Sync CHANGELOG.md to GitHub Releases
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Update GitHub Release bodies from CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          node -e '
+            const { extractReleaseNotes } = require("./scripts/extract-changelog");
+            const headers = {
+              Authorization: `Bearer ${process.env.GH_TOKEN}`,
+              Accept: "application/vnd.github+json",
+              "User-Agent": "ForkLearn-ReleaseSync"
+            };
+            (async () => {
+              const res = await fetch(`https://api.github.com/repos/${process.env.REPO}/releases?per_page=20`, { headers });
+              if (!res.ok) throw new Error(`List releases failed: HTTP ${res.status}`);
+              const releases = await res.json();
+              for (const r of releases) {
+                const notes = extractReleaseNotes(r.tag_name);
+                if (!notes) continue;
+                const title = `ForkLearn ${r.tag_name}`;
+                if ((r.body || "").trim() === notes.trim() && r.name === title) {
+                  console.log(`Unchanged: ${r.tag_name}`);
+                  continue;
+                }
+                const up = await fetch(`https://api.github.com/repos/${process.env.REPO}/releases/${r.id}`, {
+                  method: "PATCH",
+                  headers: { ...headers, "Content-Type": "application/json" },
+                  body: JSON.stringify({ name: title, body: notes })
+                });
+                if (!up.ok) throw new Error(`Patch ${r.tag_name} failed: HTTP ${up.status}`);
+                console.log(`Updated GitHub Release: ${r.tag_name}`);
+              }
+            })().catch(e => { console.error(e); process.exit(1); });
+          '

@@ -71,10 +71,15 @@ jobs:
             dist/*.flpatch
             dist/update.json
           if-no-files-found: warn
+      - name: Extract release notes from CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/extract-changelog.js "${{ github.ref_name }}" --out dist/release-notes.md
       - name: Upload to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: ForkLearn ${{ github.ref_name }}
+          body_path: dist/release-notes.md
           files: |
             dist/*.dmg
             dist/*.zip
@@ -85,4 +90,4 @@ jobs:
             dist/*.flpatch
             dist/update.json
           draft: false
-          generate_release_notes: true
+          generate_release_notes: false

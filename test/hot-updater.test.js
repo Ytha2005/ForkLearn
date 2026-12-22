@@ -353,3 +353,15 @@ test('publish-mirrors 三国内镜像（CNB + R2 + OBS）正确生成 downloads.
   assert.ok(nextMan.patch.urls[2].startsWith('https://forklearn-dl.obs.'))
   assert.ok(nextMan.patch.urls[3].startsWith('https://github.com/'))
 })
+
+test('extract-changelog 精准提取各版本发布说明与简短摘要',()=>{
+  const {extractReleaseNotes,extractShortSummary}=require('../scripts/extract-changelog')
+  const n101=extractReleaseNotes('v1.0.1')
+  assert.ok(n101.includes('修复弹窗「确定」按钮消失的严重问题'))
+  assert.ok(!n101.includes('首个公开发布版本'))
+  const n100=extractReleaseNotes('1.0.0')
+  assert.ok(n100.includes('首个公开发布版本'))
+  assert.ok(!n100.includes('修复弹窗「确定」按钮消失的严重问题'))
+  const s101=extractShortSummary('1.0.1')
+  assert.ok(s101.includes('修复弹窗'))
+})

@@ -8,9 +8,10 @@
 // Then automatically refreshes site/downloads.json & update.json and deploys them
 // to the official site server via scp.
 const {execFileSync}=require('node:child_process')
-const {existsSync,readFileSync,statSync,writeFileSync}=require('node:fs')
-const {homedir}=require('node:os')
+const {existsSync,readFileSync,statSync,unlinkSync,writeFileSync}=require('node:fs')
+const {homedir,tmpdir}=require('node:os')
 const {join}=require('node:path')
+const {extractReleaseNotes}=require('./extract-changelog')
 
 const ROOT=join(__dirname,'..')
 const DEFAULT_ENV_FILE=join(homedir(),'.forklearn-release.env')
@@ -283,17 +284,37 @@ function uploadToCnb(cfg,version,items,{dryRun=false}={}){
     return parsed&&typeof parsed==='object'&&parsed.data&&typeof parsed.data==='object'?parsed.data:parsed
   }
   let rel=null
+  const notesBody=extractReleaseNotes(version)
+  let notesTmp=''
+  if(notesBody){
+    notesTmp=join(tmpdir(),`fl-cnb-notes-${version}-${process.pid}.md`)
+    writeFileSync(notesTmp,notesBody+'\n','utf8')
+  }
+  try{
   const got=runCmd('cnb',['releases','get-release-by-tag','-v','--repo',cfg.cnbRepo,'--tag',tag],{allowFail:true})
   if(got.ok) rel=unwrap(got.stdout)
   if(!rel?.id){
-    const created=runCmd('cnb',[
+    const createArgs=[
       'releases','post-release','-v',
       '--repo',cfg.cnbRepo,
       '--tag-name',tag,
       '--name',`ForkLearn ${tag}`,
       '--make-latest','true'
-    ])
+    ]
+    if(notesTmp) createArgs.push('--body-file',notesTmp)
+    const created=runCmd('cnb',createArgs)
     rel=unwrap(created.stdout)
+  }else if(notesTmp){
+    runCmd('cnb',[
+      'releases','patch-release','-v',
+      '--repo',cfg.cnbRepo,
+      '--release-id',String(rel.id),
+      '--name',`ForkLearn ${tag}`,
+      '--body-file',notesTmp
+    ],{allowFail:true})
+  }
+  }finally{
+    if(notesTmp){try{unlinkSync(notesTmp)}catch{}}
   }
   if(!rel?.id) throw new Error('CNB Release 创建/查询未返回 release id，请确认仓库存在且已推送对应 tag')
 

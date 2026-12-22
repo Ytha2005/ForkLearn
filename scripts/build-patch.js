@@ -6,6 +6,7 @@ const {execFileSync}=require('node:child_process')
 const {mkdirSync,readFileSync,writeFileSync}=require('node:fs')
 const {join}=require('node:path')
 const {collectPatchFiles,packHotPatch}=require('../hot-updater')
+const {extractShortSummary}=require('./extract-changelog')
 
 const root=join(__dirname,'..')
 const args=process.argv.slice(2)
@@ -20,7 +21,7 @@ if(!skipBuild){
 const pkg=JSON.parse(readFileSync(join(root,'package.json'),'utf8'))
 const version=argVal('--version')||pkg.version||'1.0.0'
 const minShellVersion=argVal('--min-shell')||'1.0.0'
-const notes=argVal('--notes')||`ForkLearn v${version}`
+const notes=argVal('--notes')||extractShortSummary(version)||`ForkLearn v${version}`
 const outDir=argVal('--out')||join(root,'release','v'+version)
 
 const files=collectPatchFiles(root,{includeDemoPdf})
