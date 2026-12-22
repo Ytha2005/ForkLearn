@@ -27,15 +27,15 @@
     {
       "id": "cn",
       "name": "国内高速下载",
-      "ready": false,
+      "ready": true,
       "mirrors": [
         {
           "id": "cnb",
           "name": "腾讯云 CNB",
           "free": true,
-          "probeUrl": "",
-          "baseUrl": "",
-          "ready": false
+          "probeUrl": "https://cnb.cool/Ytha2005/ForkLearn/-/releases/download/v1.0.0/ping.txt",
+          "baseUrl": "https://cnb.cool/Ytha2005/ForkLearn/-/releases/download/v1.0.0",
+          "ready": true
         },
         {
           "id": "r2",

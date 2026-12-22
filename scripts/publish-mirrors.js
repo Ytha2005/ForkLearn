@@ -239,6 +239,23 @@ function checkMirrorStatus(cfg){
   return checks
 }
 
+function parseCnbVerifyUrl(verifyUrl){
+  if(!verifyUrl) return null
+  const u=new URL(verifyUrl,'https://api.cnb.cool')
+  const marker='/asset-upload-confirmation/'
+  const idx=u.pathname.indexOf(marker)
+  if(idx>=0){
+    const rest=u.pathname.slice(idx+marker.length).split('/')
+    const token=decodeURIComponent(rest[0]||'')
+    const assetPath=decodeURIComponent(rest.slice(1).join('/'))
+    if(token&&assetPath) return {token,assetPath}
+  }
+  const token=u.searchParams.get('token')||u.searchParams.get('upload_token')||''
+  const assetPath=u.searchParams.get('asset_path')||''
+  if(token&&assetPath) return {token,assetPath}
+  return null
+}
+
 function uploadToCnb(cfg,version,items,{dryRun=false}={}){
   const tag='v'+version
   const baseUrl=`https://cnb.cool/${cfg.cnbRepo}/-/releases/download/${tag}`
@@ -247,60 +264,68 @@ function uploadToCnb(cfg,version,items,{dryRun=false}={}){
     for(const it of items) console.log(`  [dry-run] upload ${it.name} (${formatSizeMb(it.size)}) -> ${baseUrl}/${it.name}`)
     return {baseUrl,probeUrl:`${baseUrl}/ping.txt`}
   }
+  const unwrap=txt=>{
+    const parsed=parseJsonFromOutput(txt)
+    return parsed&&typeof parsed==='object'&&parsed.data&&typeof parsed.data==='object'?parsed.data:parsed
+  }
   let rel=null
-  const got=runCmd('cnb',['releases','get-release-by-tag','--repo',cfg.cnbRepo,'--tag',tag],{allowFail:true})
-  if(got.ok) rel=parseJsonFromOutput(got.stdout)
+  const got=runCmd('cnb',['releases','get-release-by-tag','-v','--repo',cfg.cnbRepo,'--tag',tag],{allowFail:true})
+  if(got.ok) rel=unwrap(got.stdout)
   if(!rel?.id){
     const created=runCmd('cnb',[
-      'releases','post-release',
+      'releases','post-release','-v',
       '--repo',cfg.cnbRepo,
       '--tag-name',tag,
       '--name',`ForkLearn ${tag}`,
       '--make-latest','true'
     ])
-    rel=parseJsonFromOutput(created.stdout)
+    rel=unwrap(created.stdout)
   }
   if(!rel?.id) throw new Error('CNB Release 创建/查询未返回 release id，请确认仓库存在且已推送对应 tag')
 
+  const existingAssets=new Map(
+    (Array.isArray(rel.assets)?rel.assets:[]).map(a=>[String(a.name||''),Number(a.size||0)])
+  )
   for(const it of items){
-    console.log(`  [CNB] 上传 ${it.name} (${(it.size/1024/1024).toFixed(2)} MB)...`)
+    const actualSize=statSync(it.abs).size
+    it.size=actualSize
+    if(existingAssets.get(it.name)===actualSize&&it.name!=='update.json'&&it.name!=='ping.txt'){
+      console.log(`  [CNB] 跳过已存在且体积一致的 ${it.name} (${(actualSize/1024/1024).toFixed(2)} MB)`)
+      continue
+    }
+    console.log(`  [CNB] 上传 ${it.name} (${(actualSize/1024/1024).toFixed(2)} MB)...`)
     const upMetaRes=runCmd('cnb',[
-      'releases','post-release-asset-upload-url',
+      'releases','post-release-asset-upload-url','-v',
       '--repo',cfg.cnbRepo,
       '--release-id',String(rel.id),
       '--asset-name',it.name,
-      '--size',String(it.size),
+      '--size',String(actualSize),
       '--overwrite'
     ])
-    const upMeta=parseJsonFromOutput(upMetaRes.stdout)
+    const upMeta=unwrap(upMetaRes.stdout)
     const uploadUrl=upMeta?.upload_url||upMeta?.uploadUrl
-    if(!uploadUrl) throw new Error(`CNB 未返回 ${it.name} 的 upload_url`)
+    if(!uploadUrl) throw new Error(`CNB 未返回 ${it.name} 的 upload_url: ${upMetaRes.stdout.slice(0,300)}`)
 
-    if(upMeta?.form&&typeof upMeta.form==='object'){
-      const curlArgs=['-fsSL','--retry','3','-X','POST',uploadUrl]
+    if(upMeta?.form&&typeof upMeta.form==='object'&&Object.keys(upMeta.form).length){
+      const curlArgs=['-fsSL','--noproxy','cnb.cool,*.cnb.cool','--retry','3','-X','POST',uploadUrl]
       for(const [k,v] of Object.entries(upMeta.form)) curlArgs.push('-F',`${k}=${v}`)
       curlArgs.push('-F',`file=@${it.abs}`)
       runCmd('curl',curlArgs,{stdio:'inherit'})
     }else{
-      runCmd('curl',['-fsSL','--retry','3','-X','PUT','-H',`Content-Type: ${contentTypeFor(it.name)}`,'--upload-file',it.abs,uploadUrl],{stdio:'inherit'})
+      runCmd('curl',['-fsSL','--noproxy','cnb.cool,*.cnb.cool','--retry','3','-X','PUT','-H','Content-Type: application/octet-stream','--upload-file',it.abs,uploadUrl],{stdio:'inherit'})
     }
 
     const verifyUrl=upMeta?.verify_url||upMeta?.verifyUrl||''
-    if(verifyUrl){
-      const u=new URL(verifyUrl,'https://api.cnb.cool')
-      const token=u.searchParams.get('token')||u.searchParams.get('upload_token')||upMeta?.upload_token||''
-      const assetPath=u.searchParams.get('asset_path')||upMeta?.asset_path||''
-      if(token&&assetPath){
-        runCmd('cnb',[
-          'releases','post-release-asset-upload-confirmation',
-          '--repo',cfg.cnbRepo,
-          '--release-id',String(rel.id),
-          '--upload-token',token,
-          '--asset-path',assetPath,
-          '--ttl','0'
-        ])
-      }
-    }
+    const parsedVerify=parseCnbVerifyUrl(verifyUrl)
+    if(!parsedVerify) throw new Error(`无法解析 CNB 确认链接: ${verifyUrl}`)
+    runCmd('cnb',[
+      'releases','post-release-asset-upload-confirmation','-v',
+      '--repo',cfg.cnbRepo,
+      '--release-id',String(rel.id),
+      '--upload-token',parsedVerify.token,
+      '--asset-path',parsedVerify.assetPath,
+      '--ttl','0'
+    ])
   }
   return {baseUrl,probeUrl:`${baseUrl}/ping.txt`}
 }
@@ -408,8 +433,11 @@ function main(){
   if(existsSync(updateJsonPath)){
     const curManifest=JSON.parse(readFileSync(updateJsonPath,'utf8'))
     const nextManifest=buildUpdatedManifest(curManifest,{version,patchFile:artifacts.patchFile,mirrorUrls})
-    if(!dryRun) writeFileSync(updateJsonPath,JSON.stringify(nextManifest,null,2)+'\n')
-    else console.log('\n[dry-run] update.json patch.urls =',JSON.stringify(nextManifest.patch?.urls))
+    if(!dryRun){
+      writeFileSync(updateJsonPath,JSON.stringify(nextManifest,null,2)+'\n')
+      const upItem=artifacts.items.find(i=>i.name==='update.json')
+      if(upItem) upItem.size=statSync(updateJsonPath).size
+    }else console.log('\n[dry-run] update.json patch.urls =',JSON.stringify(nextManifest.patch?.urls))
   }
 
   const uploadedUrls={}
@@ -470,6 +498,7 @@ if(require.main===module){
 module.exports={
   parseEnvFile,
   loadConfig,
+  parseCnbVerifyUrl,
   buildUpdatedDownloadsJson,
   buildUpdatedManifest,
   checkMirrorStatus

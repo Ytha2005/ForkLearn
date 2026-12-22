@@ -302,7 +302,9 @@ test('热更新下载拦截 HTTPS -> HTTP 降级重定向，允许安全的 HTTP
 })
 
 test('publish-mirrors 三国内镜像（CNB + R2 + OBS）正确生成 downloads.json 与多镜像 update.json',()=>{
-  const {buildUpdatedDownloadsJson,buildUpdatedManifest}=require('../scripts/publish-mirrors')
+  const {parseCnbVerifyUrl,buildUpdatedDownloadsJson,buildUpdatedManifest}=require('../scripts/publish-mirrors')
+  const parsed=parseCnbVerifyUrl('https://api.cnb.cool/Ytha2005/ForkLearn/-/releases/12345/asset-upload-confirmation/tokABC/%2FYtha2005%2FForkLearn%2F-%2Freleases%2Fdownload%2Fv1.0.0%2Fping.txt?ttl=0')
+  assert.deepEqual(parsed,{token:'tokABC',assetPath:'/Ytha2005/ForkLearn/-/releases/download/v1.0.0/ping.txt'})
   const curDl=JSON.parse(readFileSync(join(__dirname,'..','site','downloads.json'),'utf8'))
   const mirrorUrls={
     cnb:{baseUrl:'https://cnb.cool/yth/forklearn/-/releases/download/v1.0.0',probeUrl:'https://cnb.cool/yth/forklearn/-/releases/download/v1.0.0/ping.txt'},
