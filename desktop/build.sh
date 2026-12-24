@@ -39,6 +39,7 @@ for zip in "$HOME/Library/Caches/electron/"*/"$archive"; do
 done
 node_modules/.bin/electron-packager "$@" "$stage" ForkLearn --platform=darwin --arch="$(node -p process.arch)" \
   --icon="$work/ForkLearn.icns" --app-bundle-id=local.forklearn.desktop --app-version="$version" \
+  --protocol=forklearn --protocol-name=ForkLearn \
   --app-category-type=public.app-category.education --electron-version="$(node -p "require('electron/package.json').version")" --out="$work/out" --no-asar --overwrite --quiet
 arch="$(node -p process.arch)"
 dest="$work/out/ForkLearn-darwin-$arch/ForkLearn.app/Contents/Resources/app"
@@ -63,6 +64,10 @@ built="$work/out/ForkLearn-darwin-$arch/ForkLearn.app"
 codesign --force --deep --sign - "$built"
 rm -rf "$target/ForkLearn.app"
 mv "$built" "$target/ForkLearn.app"
+# Register ForkLearn.app with LaunchServices and bind forklearn:// explicitly to local.forklearn.desktop
+# so clicking forklearn://import links always launches the packaged app instead of dev Electron.app.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$target/ForkLearn.app" >/dev/null 2>&1 || true
+swift -e 'import Foundation; import CoreServices; LSSetDefaultHandlerForURLScheme("forklearn" as CFString, "local.forklearn.desktop" as CFString)' >/dev/null 2>&1 || true
 # An older copy inside the project would still prompt when opened, so it is removed.
 rm -rf ForkLearn.app
 echo "ForkLearn.app 已安装到 $target/ForkLearn.app"

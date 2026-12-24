@@ -16,6 +16,7 @@ const {createVaultStore}=require('./vault')
 const {saveBackupSnapshot,listBackupSnapshots,readBackupSnapshot,buildSanitizedDiagnostics}=require('./diagnostics')
 const {buildOfficeRenderPageHtml,OFFICE_RENDER_SCRIPT_JS}=require('./office-pdf')
 const {DEFAULT_MANIFEST_URLS,checkForHotUpdate,downloadAndInstallHotUpdate,readUpdateState}=require('./hot-updater')
+const {resolveZyxfImport,fetchZyxfFile}=require('./zyxf-import')
 const {library}=require('./history')
 const {tracer}=require('./trace')
 const BASE_ROOT=process.env.FORKLEARN_BASE_ROOT||__dirname
@@ -71,7 +72,7 @@ function computeConcurrencyCaps(sys=readSystemStats()) {
   return {cpus,totalMemGB,freeMemGB,load1,loadRatio,underPressure,cliRecommended,cliHardCap,apiRecommended,apiHardCap}
 }
 
-function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{approvalTimeout=300000,batchCooldownMs=2000,trace=()=>{},creds=credentials(null,proxyFetch),workspaces=join(dataDir,'workspaces'),backupDir=dataDir,system=readSystemStats,models=(e,extra)=>listModels(e,undefined,undefined,undefined,undefined,undefined,extra),directLlm=(run===runCLI?runDirectLLM:null),directFetch=proxyFetch,builtinOfficeRenderer=null,appVersion=APP_VERSION,shellVersion=SHELL_VERSION,baseRoot=BASE_ROOT,updatesDir=process.env.FORKLEARN_UPDATES_DIR||'',updateManifestUrls=null,onRestartForUpdate=null}={}) {
+function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{approvalTimeout=300000,batchCooldownMs=2000,trace=()=>{},creds=credentials(null,proxyFetch),workspaces=join(dataDir,'workspaces'),backupDir=dataDir,system=readSystemStats,models=(e,extra)=>listModels(e,undefined,undefined,undefined,undefined,undefined,extra),directLlm=(run===runCLI?runDirectLLM:null),directFetch=proxyFetch,builtinOfficeRenderer=null,appVersion=APP_VERSION,shellVersion=SHELL_VERSION,baseRoot=BASE_ROOT,updatesDir=process.env.FORKLEARN_UPDATES_DIR||'',updateManifestUrls=null,onRestartForUpdate=null,allowLocalZyxfHttp=false}={}) {
   if(process.platform==='darwin') {
     try {
       mkdirSync(workspaces,{recursive:true})
@@ -190,6 +191,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
     }
     return s.split(',').map(x=>x.trim()).filter(Boolean)
   }
+  const pdfStaticCache=new Map()
   const server=http.createServer(async(req,res)=>{
     // Loopback names only: guards against DNS rebinding. Origin must match the same name.
     const host=['127.0.0.1','localhost'].map(h=>h+':'+req.socket.localPort).find(h=>h===req.headers.host)||'127.0.0.1:'+req.socket.localPort
@@ -202,9 +204,10 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Cache-Control','no-store')
     if(req.headers.host!==host) return json(403,{error:'请使用本机地址'})
-    if(req.method==='GET' && Object.hasOwn(types,req.url)) {
-      const body=readFileSync(join(__dirname,'web',req.url==='/'?'index.html':req.url))
-      res.writeHead(200,{'Content-Type':types[req.url]+'; charset=utf-8'})
+    const staticPath=req.method==='GET'&&req.url.startsWith('/?')?'/':req.url
+    if(req.method==='GET' && Object.hasOwn(types,staticPath)) {
+      const body=readFileSync(join(__dirname,'web',staticPath==='/'?'index.html':staticPath))
+      res.writeHead(200,{'Content-Type':types[staticPath]+'; charset=utf-8'})
       return res.end(body)
     }
     if(req.method==='GET' && !req.url.includes('..') && /^\/demo\/[\w.-]+\.(?:pdf|js)$/.test(req.url)){
@@ -220,10 +223,15 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
     }
     if(req.method==='GET' && !req.url.includes('..') && /^\/pdf\/(?:build\/pdf(?:\.worker\.min)?\.mjs|cmaps\/[\w.-]+\.bcmap|iccs\/[\w.-]+\.icc|standard_fonts\/[\w.-]+\.(?:pfb|ttf)|wasm\/[\w.-]+\.(?:wasm|m?js))$/.test(req.url)){
       try{
-        const body=readFileSync(join(baseRoot,'node_modules/pdfjs-dist',req.url.slice(5)))
-        const ct=req.url.endsWith('.wasm')?'application/wasm':/\.m?js$/.test(req.url)?'text/javascript':'application/octet-stream'
-        res.writeHead(200,{'Content-Type':ct})
-        return res.end(body)
+        let cached=pdfStaticCache.get(req.url)
+        if(!cached){
+          const body=readFileSync(join(baseRoot,'node_modules/pdfjs-dist',req.url.slice(5)))
+          const ct=req.url.endsWith('.wasm')?'application/wasm':/\.m?js$/.test(req.url)?'text/javascript; charset=utf-8':'application/octet-stream'
+          cached={body,ct}
+          if(pdfStaticCache.size<96) pdfStaticCache.set(req.url,cached)
+        }
+        res.writeHead(200,{'Content-Type':cached.ct,'Cache-Control':'public, max-age=86400'})
+        return res.end(cached.body)
       }catch{return json(404,{})}
     }
     if(req.method==='GET' && !req.url.includes('..') && /^\/katex\/(?:katex\.min\.css|fonts\/KaTeX_[\w-]+\.woff2)$/.test(req.url)){
@@ -508,6 +516,37 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           return json(200,{ok:true,bvid,canonicalUrl,title:d.title||bvid,desc:d.desc||'',duration:d.duration||0,parts,subtitleText})
         }
         return json(200,{ok:false,canonicalUrl:u.href,title:'',desc:'',duration:0,parts:[],subtitleText:''})
+      }
+      if(engine==='api'&&req.url==='/api/zyxf/resolve') {
+        const body=JSON.parse(raw||'{}')
+        try {
+          const info=await resolveZyxfImport(body,{
+            fetchImpl:directFetch,
+            allowLocalHttp:allowLocalZyxfHttp,
+            recursive:Boolean(body?.recursive)
+          })
+          return json(200,info)
+        } catch(err) {
+          return json(err?.status||400,{ok:false,error:err?.message||'解析资料链接失败'})
+        }
+      }
+      if(engine==='api'&&req.url==='/api/zyxf/fetch') {
+        const body=JSON.parse(raw||'{}')
+        try {
+          const out=await fetchZyxfFile(body,{fetchImpl:directFetch,allowLocalHttp:allowLocalZyxfHttp})
+          res.writeHead(200,{
+            'Content-Type':out.contentType||'application/octet-stream',
+            'Content-Length':out.buffer.length,
+            'X-ForkLearn-Filename':encodeURIComponent(out.name),
+            'X-ForkLearn-Ext':out.ext,
+            'X-ForkLearn-Orig-Ext':out.origExt,
+            'X-ForkLearn-Converted-Pdf':out.usedShadowPdf?'1':'0',
+            'Cache-Control':'no-store'
+          })
+          return res.end(out.buffer)
+        } catch(err) {
+          return json(err?.status||502,{ok:false,error:err?.message||'下载远端资料失败'})
+        }
       }
       if(req.url==='/api/permission') {
         const [id,decision]=raw.split('\n')

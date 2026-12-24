@@ -643,7 +643,7 @@ mark.tempSearchHit{background:#ffe27a;color:#4b3000;border-bottom:2px solid #d98
 @keyframes progShimmer{0%{background-position:200% 0}100%{background-position:0 0}}
 .liveToolsSlot{display:flex;flex-direction:column;gap:6px;min-width:0;max-width:100%}
 dialog:has(.onboardModal.isCompact){width:min(92vw,440px);padding:22px 24px}
-dialog:has(.onboardModal){width:min(94vw,580px);padding:22px 24px}
+dialog:has(.onboardModal),dialog:has(.dsGuideWrap){width:min(94vw,560px);padding:22px 24px}
 #body:has(.onboardModal){margin:12px 0 4px;max-height:78vh;overflow:auto;padding-right:3px}
 .onboardModal{display:flex;flex-direction:column;gap:12px}
 .onboardSimpleForm{gap:12px}
@@ -739,6 +739,24 @@ dialog:has(.onboardModal){width:min(94vw,580px);padding:22px 24px}
 .apiFieldHead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .baseQuickChips{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
 .baseQuickChips .chipBtn{padding:2px 9px;font-size:11.5px;line-height:1.45}
+.dsGuideTriggerBtn{padding:2px 10px!important;font-size:12px!important;line-height:1.5;color:var(--green)!important;background:var(--pale)!important;border-color:#bfe2d0!important;font-weight:600}
+.dsGuideTriggerBtn:hover{background:#dcf2e7!important;border-color:var(--green)!important}
+.dsGuideWrap{display:flex;flex-direction:column;gap:12px}
+.dsGuideLead{margin:0!important;font-size:13px!important;line-height:1.6;color:#4a5d55!important}
+.dsGuideSteps{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
+.dsGuideStep{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:11px;border:1px solid #dfeae4;background:#fbfdfc}
+.dsGuideNum{width:22px;height:22px;border-radius:7px;background:var(--pale);color:var(--green);font-size:12px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex:none;margin-top:1px}
+.dsGuideStepBody{display:flex;flex-direction:column;gap:2px;min-width:0}
+.dsGuideStepBody strong{font-size:13.2px;color:var(--ink);font-weight:650}
+.dsGuideStepBody span{font-size:12.4px;line-height:1.55;color:#4e625a}
+.dsGuideActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dsGuideOpenBtn,.dsGuideWebBtn{display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:8px 14px;border-radius:9px;font-size:13px;font-weight:600;text-decoration:none}
+.dsGuideOpenBtn{flex:1 1 auto;background:var(--green);color:#fff}
+.dsGuideOpenBtn:hover{filter:brightness(1.06)}
+.dsGuideWebBtn{border:1px solid var(--line);background:#fff;color:var(--ink)}
+.dsGuideWebBtn:hover{border-color:var(--green);color:var(--green)}
+.dsGuideTip{margin:0!important;font-size:12px!important;line-height:1.55;color:var(--muted)!important}
+.helpQuickRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px}
 .dataSettingsWrap{display:flex;flex-direction:column;gap:12px}
 .settingsCardTitle{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .usageStatGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -874,6 +892,14 @@ dialog:has(.onboardModal){width:min(94vw,580px);padding:22px 24px}
 :root[data-theme="dark"] .onboardHeroTitle{color:#7de0bc}
 :root[data-theme="dark"] .onboardHeroSub{color:#a8c4b8}
 :root[data-theme="dark"] .onboardDivider::before,:root[data-theme="dark"] .onboardDivider::after{background:#2a3c35}
+:root[data-theme="dark"] .onboardFoot{border-top-color:#2a3c35}
+:root[data-theme="dark"] .dsGuideTriggerBtn{background:#183c2f!important;color:#62d9af!important;border-color:#2a5c49!important}
+:root[data-theme="dark"] .dsGuideTriggerBtn:hover{background:#1f4b3b!important;border-color:#44b38b!important}
+:root[data-theme="dark"] .dsGuideStep{background:#19231f;border-color:#2a3c35}
+:root[data-theme="dark"] .dsGuideNum{background:#183c2f;color:#62d9af}
+:root[data-theme="dark"] .dsGuideLead,:root[data-theme="dark"] .dsGuideStepBody span{color:#b6cac1!important}
+:root[data-theme="dark"] .dsGuideWebBtn{background:#19231f;border-color:#2b3e36;color:var(--ink)}
+:root[data-theme="dark"] .dsGuideWebBtn:hover{border-color:#44b38b;color:#62d9af}
 :root[data-theme="dark"] #toast{background:#243831;color:#eef7f3;border:1px solid #38584c}
 :root[data-theme="dark"] .error,:root[data-theme="dark"] .destination.blocked,:root[data-theme="dark"] .toolLine.failed{color:#f28b82}
 :root[data-theme="dark"] .destination.blocked{background:#341b19}

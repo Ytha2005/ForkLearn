@@ -362,14 +362,15 @@ function tunnelFetchOnce(targetUrl,proxyUrl,init={}) {
         ALPNProtocols:['http/1.1']
       })
       tlsSock.on('error',err=>fail(err,false))
-      innerReq=https.request({
+      // Use http.request with createConnection (and NO agent:false) so Node writes HTTP/1.1 strictly
+      // over the already-upgraded TLSSocket instead of spawning an https.Agent that dials target directly.
+      innerReq=http.request({
         hostname:u.hostname,
         port:targetPort,
         path:u.pathname+u.search,
         method,
         headers:{Host:u.host,Connection:'close',...reqHeaders},
-        createConnection:()=>tlsSock,
-        agent:false
+        createConnection:()=>tlsSock
       },finishResponse)
       innerReq.on('error',err=>fail(err,false))
       if(payload) innerReq.write(payload)

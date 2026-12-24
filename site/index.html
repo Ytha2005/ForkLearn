@@ -6,7 +6,7 @@
   <title>ForkLearn — 整门课，对着课件学透</title>
   <meta name="description" content="ForkLearn：拖进课件、笔记与历年真题，自动生成大纲，逐页同步精讲、任意框选原图提问、真题自动提取与 AI 带图出题。" />
   <link rel="icon" type="image/png" href="assets/icon.png" />
-  <link rel="stylesheet" href="style.css?v=6" />
+  <link rel="stylesheet" href="style.css?v=7" />
 </head>
 <body>
   <header class="nav" id="nav">
@@ -33,6 +33,7 @@
         <a href="#highlights">特性</a>
         <a href="#preview">界面</a>
         <a href="#download">下载</a>
+        <a href="#guide">教程</a>
       </nav>
       <div class="nav-right">
         <a class="nav-icon-btn" href="https://github.com/Ytha2005/ForkLearn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="访问 GitHub 仓库">
@@ -66,8 +67,8 @@
           <p class="hero-sub">拖进课件与真题，自动理出大纲，同步精讲、框选解题、刷题复盘。</p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="#download" id="heroDlBtn">免费下载</a>
-            <a class="btn btn-link" href="#preview">
-              查看实拍界面
+            <a class="btn btn-link" href="#guide" id="heroGuideBtn">
+              使用教程
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
@@ -422,6 +423,84 @@
         </div>
       </div>
     </section>
+
+    <!-- Beginner-Friendly DeepSeek API Setup Guide -->
+    <section class="section guide-sec" id="guide">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="guide-kicker">新手 2 分钟上手</span>
+          <h2 class="section-title">零基础接入 DeepSeek API</h2>
+          <p class="guide-lead">本项目完全开源免费，示例教程为 DeepSeek 官方 API，也可自行选用其他 AI。</p>
+        </div>
+
+        <div class="guide-grid">
+          <article class="guide-card reveal">
+            <div class="gc-top">
+              <span class="gc-num">01</span>
+              <h3>登录 DeepSeek 开放平台</h3>
+            </div>
+            <p>打开官方平台，用手机号或微信直接注册登录。</p>
+            <a class="gc-action" href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">
+              前往 DeepSeek 平台
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M5 11L11 5M11 5H6.5M11 5V9.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </a>
+          </article>
+
+          <article class="guide-card reveal" data-delay="60">
+            <div class="gc-top">
+              <span class="gc-num">02</span>
+              <h3>先充 5–10 元体验</h3>
+            </div>
+            <p>点左侧「充值」，微信或支付宝充几块钱即可，按用量扣费、不用不花钱。充 5–10 元就能复习好几门课。</p>
+            <div class="gc-pill-row">
+              <span class="gc-chip">微信 / 支付宝</span>
+              <span class="gc-chip">无月费</span>
+            </div>
+          </article>
+
+          <article class="guide-card reveal" data-delay="120">
+            <div class="gc-top">
+              <span class="gc-num">03</span>
+              <h3>创建并复制 API Key</h3>
+            </div>
+            <p>点左侧「API keys」→「创建 API key」，名称随便填（如 <code>ForkLearn</code>），弹出后立刻复制。</p>
+            <div class="gc-key-demo" aria-hidden="true">
+              <code>sk-xxxxxxxxxxxxxxxx</code>
+              <span>点复制</span>
+            </div>
+          </article>
+
+          <article class="guide-card reveal" data-delay="180">
+            <div class="gc-top">
+              <span class="gc-num">04</span>
+              <h3>粘贴进 ForkLearn</h3>
+            </div>
+            <p>打开软件，在欢迎页（或左下角「设置 → API Key」）粘贴 <code>sk-</code> 密钥，点「继续」即可开始。</p>
+            <div class="gc-pill-row">
+              <span class="gc-chip">密钥仅存本机</span>
+              <span class="gc-chip">自动配置模型</span>
+            </div>
+          </article>
+        </div>
+
+        <div class="guide-faq reveal">
+          <details class="gfaq-item">
+            <summary>没有复制成功、关闭弹窗找不到了怎么办？</summary>
+            <p>API Key 只在创建时显示一次。回到「API keys」页面删掉旧的，重新点一次「创建 API key」复制新的即可。</p>
+          </details>
+          <details class="gfaq-item">
+            <summary>大概会花多少钱？会自动续费吗？</summary>
+            <p>不会自动续费。DeepSeek 按实际字数扣费，一般充 5–10 元就足够复习多门课程，余额可随时在官网后台查看。</p>
+          </details>
+          <details class="gfaq-item">
+            <summary>已经有中转站或 Codex / Claude 订阅也能用吗？</summary>
+            <p>可以。欢迎页下方点「使用自定义 API Key」或「使用已有订阅」，无需额外注册 DeepSeek。</p>
+          </details>
+        </div>
+      </div>
+    </section>
   </main>
 
   <footer class="footer">
@@ -438,6 +517,6 @@
     </div>
   </footer>
 
-  <script src="app.js?v=7"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

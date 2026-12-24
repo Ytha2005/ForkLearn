@@ -656,7 +656,7 @@
     const practiceNode=Object.assign(F.root('练习：2.1 存储层次与 Cache 地址映射','学习主题',[]),{
       id:sec2PracticeId,
       parent:ch2.id,
-      chapter:sec2.id,
+      practice:sec2.id,
       quiz:quizzes[0].id
     })
     all.push(practiceNode)

@@ -3,7 +3,7 @@
 // (if newer than the installed shell) with automatic crash rollback, and shows it in one window.
 const {app,BrowserWindow,Menu,dialog,shell,session,safeStorage,nativeTheme}=require('electron')
 const {fork}=require('node:child_process')
-const {join,delimiter}=require('node:path')
+const {join,delimiter,resolve}=require('node:path')
 const {tmpdir}=require('node:os')
 const {randomUUID}=require('node:crypto')
 const {existsSync,readFileSync,writeFileSync}=require('node:fs')
@@ -34,6 +34,33 @@ app.setPath('userData',join(app.getPath('appData'),'ForkLearn','shell'))
 const updatesDir=process.env.FORKLEARN_UPDATES_DIR||join(app.getPath('appData'),'ForkLearn','updates')
 
 let server=null, win=null, quitting=false, serverRestarts=0, vaultKeyHex='', renderRecoverTimes=[]
+let pageReady=false
+const extractDeepLink=argv=>{
+  if(!Array.isArray(argv)) return ''
+  for(const arg of argv){
+    const s=String(arg||'').trim()
+    if(s.length<=2048&&/^forklearn:\/\/import(?:\?[^\r\n]*)?$/i.test(s)) return s
+  }
+  return ''
+}
+let pendingDeepLink=smoke?'':extractDeepLink(process.argv)
+function dispatchDeepLink(rawUrl){
+  const s=String(rawUrl||'').trim()
+  if(smoke||!s||s.length>2048||!/^forklearn:\/\/import(?:\?[^\r\n]*)?$/i.test(s)) return
+  pendingDeepLink=s
+  if(!win||win.isDestroyed()) return
+  if(process.env.FORKLEARN_HEADLESS!=='1') {
+    if(win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  }
+  if(!pageReady) return
+  const lit=JSON.stringify(s)
+  pendingDeepLink=''
+  win.webContents.executeJavaScript(
+    `window.__forklearnPendingDeepLink=${lit};window.dispatchEvent(new CustomEvent('forklearn-deeplink',{detail:{url:${lit}}}));`
+  ).catch(()=>{ pendingDeepLink=s })
+}
 let activeTarget=smoke
   ?{root:baseRoot,version:shellVersion,shellVersion,isHotPatched:false,rolledBackFrom:''}
   :prepareBootTarget({baseRoot,updatesDir,shellVersion})
@@ -219,7 +246,12 @@ function open() {
   win.on('close',()=>{if(!smoke) try {writeFileSync(boundsFile(),JSON.stringify(win.getBounds()))} catch {}})
   win.webContents.on('did-fail-load',(_e,code,desc)=>{if(code!==-3) fail('页面加载失败：'+desc)})
   // Recover cleanly from Chromium renderer OOM/crash instead of leaving a permanently white window
+  win.webContents.on('did-finish-load',()=>{
+    pageReady=true
+    if(pendingDeepLink) dispatchDeepLink(pendingDeepLink)
+  })
   win.webContents.on('render-process-gone',(_e,details)=>{
+    pageReady=false
     if(quitting||smoke||details?.reason==='clean-exit') return
     const now=Date.now()
     renderRecoverTimes=renderRecoverTimes.filter(t=>now-t<60000)
@@ -311,13 +343,26 @@ else {
       win.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('forklearn-gpu-reset',{detail:{reason:${reason}}}))`).catch(()=>{})
     }
   })
-  app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus()}})
+  app.on('open-url',(e,url)=>{
+    e.preventDefault()
+    dispatchDeepLink(url)
+  })
+  app.on('second-instance',(_e,argv)=>{
+    if(win&&process.env.FORKLEARN_HEADLESS!=='1'){if(win.isMinimized())win.restore();win.show();win.focus()}
+    const dl=extractDeepLink(argv)
+    if(dl) dispatchDeepLink(dl)
+  })
   app.on('before-quit',()=>{quitting=true;server?.kill()})
   app.on('window-all-closed',()=>app.quit())
   app.on('activate',()=>{if(!win&&!quitting)open()})
   app.whenReady().then(async()=>{
     menu()
     if(!smoke) {
+      // Only register forklearn:// when running as the real packaged app so dev/headless Electron runs
+      // never hijack macOS LaunchServices (com.github.Electron) or Windows registry with node_modules\electron.
+      if(app.isPackaged&&process.env.FORKLEARN_HEADLESS!=='1') {
+        try { app.setAsDefaultProtocolClient('forklearn') } catch {}
+      }
       try { vaultKeyHex=(await initDesktopVaultKey(safeStorage,app.getPath('userData')))||'' } catch {}
     }
     if(smoke) setTimeout(()=>fail('timeout'),35000)

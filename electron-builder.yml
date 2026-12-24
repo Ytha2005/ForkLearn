@@ -3,6 +3,10 @@ productName: ForkLearn
 copyright: Copyright © ForkLearn Contributors
 asar: false
 npmRebuild: false
+protocols:
+  - name: ForkLearn
+    schemes:
+      - forklearn
 directories:
   output: dist
   buildResources: desktop

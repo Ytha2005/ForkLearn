@@ -132,6 +132,32 @@ test('proxy-fetch: real HTTP proxy forwarding, gzip decode, stale-proxy fallback
   })
   assert.equal(directCalled,1)
   assert.deepEqual(await r4.json(),{ok:true,fallback:true})
+
+  // 5. HTTPS CONNECT tunnel must write HTTP/TLS strictly over the CONNECT socket (never bypass via direct DNS/TCP)
+  let connectAuthority=''
+  let sawTlsClientHello=false
+  const connectSrv=http.createServer((_req,res)=>{res.writeHead(405);res.end()})
+  connectSrv.on('connect',(req,clientSocket)=>{
+    connectAuthority=req.url
+    clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+    clientSocket.once('data',chunk=>{
+      // TLS ClientHello record starts with 0x16 0x03 and carries SNI hostname in plaintext
+      sawTlsClientHello=chunk.length>5&&chunk[0]===0x16&&chunk[1]===0x03&&chunk.includes(Buffer.from('never-resolve.invalid'))
+      clientSocket.destroy()
+    })
+  })
+  await new Promise((ok,no)=>connectSrv.on('error',no).listen(0,'127.0.0.1',ok))
+  t.after(()=>connectSrv.close())
+  const connectProxyUrl=`http://127.0.0.1:${connectSrv.address().port}`
+  await assert.rejects(
+    proxyFetch('https://never-resolve.invalid/ping',{},{
+      resolveProxy:()=>connectProxyUrl,
+      directFetch:async()=>{throw Error('MUST_NOT_FALLBACK_DIRECT')}
+    }),
+    err=>!String(err?.code||'').includes('ENOTFOUND')&&!String(err?.message||'').includes('MUST_NOT_FALLBACK_DIRECT')
+  )
+  assert.equal(connectAuthority,'never-resolve.invalid:443')
+  assert.equal(sawTlsClientHello,true)
 })
 
 test('credentials & providers: /v1/models priority, Cloudflare 403 diagnosis, and saved-key Base URL override',async()=>{

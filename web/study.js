@@ -236,14 +236,32 @@ const Study=(()=>{
     if(r.demo||s.docs.some(d=>d.organized)||s.quizzes?.length>0)return true
     return nodes.some(nd=>nd.parent===r.id&&(nd.chapter||nd.practice)&&nd.messages?.length>0)
   }
+  function createTopicNode(title){
+    const r=F.root(String(title||'').trim(),'学习主题',[])
+    const def=typeof getDefaultStudyPrefs==='function'?getDefaultStudyPrefs():{depth:'score',style:''}
+    r.study={docs:[],sections:[],notes:[],quizzes:[],i:0,outlineReady:false,goal:def.depth||'score',...(def.style?{extra:def.style}:{})}
+    nodes.unshift(r);topicTab=true;view='read';if($('#search'))$('#search').value='';openNode(r,true)
+    return r
+  }
   function create(){
     const f=input('例如：计算机组成原理、线性代数');f.maxLength=100
-    modal('新建学习主题',[hint('输入课程名称，导入课件、课本、讲义或真题后即可生成大纲。'),f],'创建主题',()=>{
-      if(!f.value.trim())throw Error('请填写主题名')
-      const r=F.root(f.value.trim(),'学习主题',[])
-      const def=typeof getDefaultStudyPrefs==='function'?getDefaultStudyPrefs():{depth:'score',style:''}
-      r.study={docs:[],sections:[],notes:[],quizzes:[],i:0,outlineReady:false,goal:def.depth||'score',...(def.style?{extra:def.style}:{})}
-      nodes.unshift(r);view='read';if($('#search'))$('#search').value='';openNode(r,true)
+    const items=[hint('输入课程名称，导入课件、课本、讲义或真题后即可生成大纲。'),f]
+    let linkIn=null
+    if(!local){
+      const divider=el('div','onboardDivider createLinkDivider',el('span','','或从链接导入'))
+      linkIn=input('实验性功能，如果您不知道是什么请留空')
+      linkIn.maxLength=2048
+      items.push(divider,linkIn)
+    }
+    modal('新建学习主题',items,'创建主题',()=>{
+      const rawLink=linkIn?linkIn.value.trim():''
+      const title=f.value.trim()
+      if(rawLink){
+        setTimeout(()=>openLinkImportModal(rawLink,{suggestedTitleOverride:title}),0)
+        return
+      }
+      if(!title)throw Error('请填写主题名')
+      createTopicNode(title)
     })
   }
   function welcome(){
@@ -1354,7 +1372,7 @@ const Study=(()=>{
             const book=await lease.promise
             p=await book.getPage(pageIdx+1)
             const v=p.getViewport({scale:1})
-            const {OPS}=await pdfModule
+            const {OPS}=await loadPdfModule()
             const ops=await p.getOperatorList()
             const vis=L.analyzePageVisuals(ops,OPS,p.view,v)
             const tItems=(await p.getTextContent()).items
@@ -1742,13 +1760,140 @@ const Study=(()=>{
     return wrap
   }
 
-  // Share a single PDF.js Web Worker across pooled PDF documents so opening multiple slides/textbooks
-  // never spawns 12 separate V8/WASM worker isolates or exhausts RAM on 8-16 GB laptops.
-  let pdfModule, sharedPdfWorker=null
+  // Share a single PDF.js Web Worker backed by an in-memory Blob URL across both reading and batch imports:
+  // 1) Eliminates repeated uncached 1.2 MB HTTP fetches to `/pdf/build/pdf.worker.min.mjs` during multi-file imports.
+  // 2) Prevents spawning 10+ V8/WASM worker isolates on 8-16 GB Windows laptops.
+  // 3) Automatically self-heals via same-origin main-thread fallback (`globalThis.pdfjsWorker`) if Web Worker spawn ever fails,
+  //    avoiding PDF.js's permanently poisoned `_setupFakeWorkerGlobal` promise cache.
+  let pdfModule=null, pdfModulePromise=null
+  let pdfWorkerBlobUrl=null, pdfWorkerBlobPromise=null
+  let sharedPdfWorker=null, sharedPdfWorkerPromise=null
+  const safeFakeWorkerPatched=new WeakSet()
+  const pdfOrigin=()=>(typeof location==='object'&&location.origin&&location.origin!=='null')?location.origin:''
+  async function loadPdfModule(){
+    if(pdfModule)return pdfModule
+    if(pdfModulePromise)return pdfModulePromise
+    pdfModulePromise=(async()=>{
+      let lastErr=null
+      for(let attempt=0;attempt<3;attempt++){
+        try{
+          const mod=await import('/pdf/build/pdf.mjs')
+          pdfModule=mod
+          installSafeFakeWorkerLoader(mod)
+          return mod
+        }catch(e){
+          lastErr=e
+          if(attempt<2)await new Promise(ok=>setTimeout(ok,250*(attempt+1)))
+        }
+      }
+      throw lastErr||Error('无法加载 PDF 解析引擎')
+    })().finally(()=>{pdfModulePromise=null})
+    return pdfModulePromise
+  }
+  async function ensurePdfWorkerBlobUrl(){
+    if(pdfWorkerBlobUrl)return pdfWorkerBlobUrl
+    if(pdfWorkerBlobPromise)return pdfWorkerBlobPromise
+    pdfWorkerBlobPromise=(async()=>{
+      const srcUrl=pdfOrigin()+'/pdf/build/pdf.worker.min.mjs'
+      for(let attempt=0;attempt<3;attempt++){
+        try{
+          const res=await fetch(srcUrl,{cache:'force-cache'})
+          if(res.ok){
+            const txt=await res.text()
+            if(txt&&txt.length>50000){
+              pdfWorkerBlobUrl=URL.createObjectURL(new Blob([txt],{type:'text/javascript'}))
+              return pdfWorkerBlobUrl
+            }
+          }
+        }catch{}
+        if(attempt<2)await new Promise(ok=>setTimeout(ok,250*(attempt+1)))
+      }
+      return ''
+    })().finally(()=>{pdfWorkerBlobPromise=null})
+    return pdfWorkerBlobPromise
+  }
+  async function ensureMainThreadPdfWorker(){
+    if(globalThis.pdfjsWorker?.WorkerMessageHandler)return true
+    for(let attempt=0;attempt<3;attempt++){
+      try{
+        const mod=await import('/pdf/build/pdf.worker.min.mjs')
+        if(mod?.WorkerMessageHandler){
+          globalThis.pdfjsWorker=mod
+          return true
+        }
+      }catch{}
+      if(attempt<2)await new Promise(ok=>setTimeout(ok,250*(attempt+1)))
+    }
+    return false
+  }
+  // Replace PDF.js's one-shot `shadow(this, "_setupFakeWorkerGlobal", ...)` getter with a retryable, CSP-safe loader:
+  // 1) Never runs `import('blob:...')` on the main thread (which would violate `script-src 'self'`).
+  // 2) Never permanently caches a rejected Promise if a transient localhost fetch glitch occurs.
+  function installSafeFakeWorkerLoader(lib){
+    const W=lib?.PDFWorker
+    if(typeof W!=='function'||safeFakeWorkerPatched.has(W))return
+    try{
+      const desc=Object.getOwnPropertyDescriptor(W,'_setupFakeWorkerGlobal')
+      if(!desc||desc.configurable){
+        Object.defineProperty(W,'_setupFakeWorkerGlobal',{
+          configurable:true,
+          get(){
+            return (async()=>{
+              if(globalThis.pdfjsWorker?.WorkerMessageHandler)return globalThis.pdfjsWorker.WorkerMessageHandler
+              const ok=await ensureMainThreadPdfWorker()
+              if(ok&&globalThis.pdfjsWorker?.WorkerMessageHandler)return globalThis.pdfjsWorker.WorkerMessageHandler
+              throw Error('无法初始化 PDF 解析 Worker')
+            })()
+          }
+        })
+        safeFakeWorkerPatched.add(W)
+      }
+    }catch{}
+  }
   async function getSharedPdfWorker(lib){
+    installSafeFakeWorkerLoader(lib)
     if(sharedPdfWorker&&!sharedPdfWorker.destroyed)return sharedPdfWorker
-    sharedPdfWorker=new lib.PDFWorker({name:'forklearn-pdf-worker',verbosity:lib.VerbosityLevel?.ERRORS??0})
-    return sharedPdfWorker
+    if(sharedPdfWorkerPromise)return sharedPdfWorkerPromise
+    sharedPdfWorkerPromise=(async()=>{
+      const httpSrc=pdfOrigin()+'/pdf/build/pdf.worker.min.mjs'
+      const blobSrc=await ensurePdfWorkerBlobUrl()
+      lib.GlobalWorkerOptions.workerSrc=blobSrc||httpSrc
+      let w
+      try{
+        w=new lib.PDFWorker({name:'forklearn-pdf-worker',verbosity:lib.VerbosityLevel?.ERRORS??0})
+      }finally{
+        lib.GlobalWorkerOptions.workerSrc=httpSrc
+      }
+      try{
+        await w.promise
+        sharedPdfWorker=w
+        return w
+      }catch(firstErr){
+        try{w.destroy()}catch{}
+        // Self-heal via same-origin `'self'` main-thread worker fallback if Web Worker creation failed.
+        const ok=await ensureMainThreadPdfWorker()
+        if(ok&&globalThis.pdfjsWorker?.WorkerMessageHandler){
+          try{
+            Object.defineProperty(lib.PDFWorker,'_setupFakeWorkerGlobal',{
+              value:Promise.resolve(globalThis.pdfjsWorker.WorkerMessageHandler),
+              configurable:true,
+              writable:true
+            })
+          }catch{}
+        }
+        lib.GlobalWorkerOptions.workerSrc=httpSrc
+        const fb=new lib.PDFWorker({name:'forklearn-pdf-worker-fallback',verbosity:lib.VerbosityLevel?.ERRORS??0})
+        try{
+          await fb.promise
+          sharedPdfWorker=fb
+          return fb
+        }catch{
+          try{fb.destroy()}catch{}
+          throw firstErr
+        }
+      }
+    })().finally(()=>{sharedPdfWorkerPromise=null})
+    return sharedPdfWorkerPromise
   }
   let lastPdfWorkerResetAt=0
   function resetSharedPdfWorker(force=false){
@@ -1757,26 +1902,49 @@ const Study=(()=>{
     lastPdfWorkerResetAt=now
     const old=sharedPdfWorker
     sharedPdfWorker=null
+    sharedPdfWorkerPromise=null
     if(old&&!old.destroyed){try{old.destroy()}catch{}}
   }
+  const PDF_WORKER_TRANSIENT_RE=/worker|dynamically imported|destroyed|terminated|transport/i
   async function pdf(bytes,{dedicatedWorker=false}={}){
-    const lib=await (pdfModule??=import('/pdf/build/pdf.mjs'))
-    lib.GlobalWorkerOptions.workerSrc='/pdf/build/pdf.worker.min.mjs'
-    const safeBytes=bytes instanceof Uint8Array?bytes.slice():bytes
-    const opts={
-      data:safeBytes,
-      cMapUrl:'/pdf/cmaps/',
-      cMapPacked:true,
-      iccUrl:'/pdf/iccs/',
-      standardFontDataUrl:'/pdf/standard_fonts/',
-      wasmUrl:'/pdf/wasm/',
-      isEvalSupported:false,
-      verbosity:lib.VerbosityLevel?.ERRORS??0
+    const lib=await loadPdfModule()
+    const base=pdfOrigin()
+    const httpSrc=base+'/pdf/build/pdf.worker.min.mjs'
+    const openOnce=async()=>{
+      const safeBytes=bytes instanceof Uint8Array?bytes.slice():bytes
+      const opts={
+        data:safeBytes,
+        cMapUrl:base+'/pdf/cmaps/',
+        cMapPacked:true,
+        iccUrl:base+'/pdf/iccs/',
+        standardFontDataUrl:base+'/pdf/standard_fonts/',
+        wasmUrl:base+'/pdf/wasm/',
+        isEvalSupported:false,
+        verbosity:lib.VerbosityLevel?.ERRORS??0
+      }
+      if(!dedicatedWorker&&typeof lib.PDFWorker==='function'){
+        opts.worker=await getSharedPdfWorker(lib)
+        lib.GlobalWorkerOptions.workerSrc=httpSrc
+        return lib.getDocument(opts).promise
+      }
+      const blobSrc=await ensurePdfWorkerBlobUrl()
+      lib.GlobalWorkerOptions.workerSrc=blobSrc||httpSrc
+      try{
+        return await lib.getDocument(opts).promise
+      }finally{
+        lib.GlobalWorkerOptions.workerSrc=httpSrc
+      }
     }
-    if(!dedicatedWorker&&typeof lib.PDFWorker==='function'){
-      opts.worker=await getSharedPdfWorker(lib)
+    try{
+      return await openOnce()
+    }catch(e){
+      if(!dedicatedWorker&&PDF_WORKER_TRANSIENT_RE.test(String(e?.message||''))){
+        recordRenderDiag('pdf-worker-retry',String(e?.message||'worker').slice(0,80),'pdf')
+        resetSharedPdfWorker(true)
+        return await openOnce()
+      }
+      throw e
     }
-    return lib.getDocument(opts).promise
   }
   const rasterCache=new Map()
   let rasterCacheBytes=0
@@ -1969,7 +2137,7 @@ const Study=(()=>{
   async function parsePDF(bytes,report,meta=null){
     let book
     try{
-      book=await pdf(bytes,{dedicatedWorker:true})
+      book=await pdf(bytes)
     }catch(e){
       if(e?.name==='PasswordException'||/password/i.test(String(e?.message||''))){
         throw Error('PDF 已加密或设有打开密码，请先解除密码后再导入')
@@ -2003,7 +2171,7 @@ const Study=(()=>{
         }
         meta.toc=tocRaw
       }
-      const {OPS}=await pdfModule
+      const {OPS}=await loadPdfModule()
       const pageVisuals=[], pageTextBoxes=[]
       let lastReportAt=0
       for(let i=0;i<book.numPages;i++){
@@ -2101,7 +2269,7 @@ const Study=(()=>{
     u.bulkImporting=true
     // Pre-fire native Office -> PDF conversions in parallel (up to 4 LibreOffice/COM workers) so multi-PPT/DOC imports run fast!
     const officePreConverted=new Map()
-    const officeFilesToPreConvert=!local?orderedFiles.filter(f=>OFFICE_CONVERT_EXTS.includes(f.name.split('.').pop().toLowerCase())):[]
+    const officeFilesToPreConvert=!local?orderedFiles.filter(f=>!f._preConvertedPdf&&OFFICE_CONVERT_EXTS.includes(f.name.split('.').pop().toLowerCase())):[]
     let officeEngInfo=null
     if(officeFilesToPreConvert.length){
       officeEngInfo=await getOfficeEngineStatus()
@@ -2155,18 +2323,34 @@ const Study=(()=>{
           // Wrap imported bytes into a self-contained Blob so Windows temp-folder/archive drag-drops never break with NotReadableError!
           const fallbackMime=f.type||(ext==='pdf'?'application/pdf':'application/octet-stream')
           let effectiveExt=ext, storeBlob=new Blob([bytes],{type:fallbackMime}), pages=null, convertedFromOffice=false
-          if(OFFICE_CONVERT_EXTS.includes(ext)&&officeEngInfo?.available){
+          const origExtForMeta=f._origExt||ext
+          if(f._preConvertedPdf){
+            const pdfBlob=new Blob([bytes],{type:'application/pdf'})
+            pages=await parsePDF(bytes.slice(),report,pageMeta)
+            if(pages.length){
+              effectiveExt='pdf'
+              storeBlob=pdfBlob
+              convertedFromOffice=true
+            }
+          }else if(OFFICE_CONVERT_EXTS.includes(ext)&&officeEngInfo?.available){
             report('原生排版转换中…')
             const conv=officePreConverted.has(f)?(await officePreConverted.get(f)):(await convertOfficeToPdfClient(bytes,ext))
             if(conv?.encryptedError)throw Error(conv.encryptedError)
             if(conv?.pdfBytes){
-              const pdfBlob=new Blob([conv.pdfBytes],{type:'application/pdf'})
-              pages=await parsePDF(conv.pdfBytes.slice(),report,pageMeta)
-              if(pages.length){
-                if(conv.engine==='builtin-electron')await mergeOfficeXmlTextIntoPdfPages(pages,bytes,ext)
-                effectiveExt='pdf'
-                storeBlob=pdfBlob
-                convertedFromOffice=true
+              try{
+                const pdfBlob=new Blob([conv.pdfBytes],{type:'application/pdf'})
+                const parsedPdf=await parsePDF(conv.pdfBytes.slice(),report,pageMeta)
+                if(parsedPdf.length){
+                  if(conv.engine==='builtin-electron')await mergeOfficeXmlTextIntoPdfPages(parsedPdf,bytes,ext)
+                  pages=parsedPdf
+                  effectiveExt='pdf'
+                  storeBlob=pdfBlob
+                  convertedFromOffice=true
+                }
+              }catch(pdfErr){
+                if(/加密|密码|PasswordException/i.test(String(pdfErr?.message||pdfErr?.name||'')))throw pdfErr
+                recordRenderDiag('office-pdf-parse-fallback',String(pdfErr?.message||'parse-failed').slice(0,80),ext)
+                console.warn('[ForkLearn import] converted PDF parse failed, falling back to native Office parser:',pdfErr?.message||pdfErr)
               }
             }
           }
@@ -2189,8 +2373,8 @@ const Study=(()=>{
           // Repair MacRoman/Latin1-as-GBK mojibake ZIP filenames cleanly on import (e.g. `3.…Ã“µ“¯––.ppt` -> `3.商业银行负债管理.ppt`)
           const cleanName=L.repairMojibakeFilename?L.repairMojibakeFilename(f.name):f.name
           // Pass original ext + relative path hint so converted .ppt/.pptx still classifies as 课件 and .doc/.docx as 讲义/作业!
-          const guess=L.guessDocType(cleanName,ext,pages,relPath)
-          const d={id:uid(),digest,name:cleanName,...(relPath?{relPath}:{}),type:guess.type,typeBy:'guess',typeReason:guess.reason,ext:effectiveExt,...(convertedFromOffice?{origExt:ext,convertedFromOffice:true}:{}),pages,visual:effectiveExt==='pdf'||!!pages[0].scan,hasEmbeddedImages:!convertedFromOffice&&pages.some(p=>p.images?.length>0),...(!convertedFromOffice&&['doc','docx','ppt','pptx'].includes(ext)?{_officeV67:true}:{}),...(pageMeta.toc?.length>=2?{toc:pageMeta.toc}:{})}
+          const guess=L.guessDocType(cleanName,origExtForMeta,pages,relPath)
+          const d={id:uid(),digest,name:cleanName,...(relPath?{relPath}:{}),type:guess.type,typeBy:'guess',typeReason:guess.reason,ext:effectiveExt,...(convertedFromOffice?{origExt:origExtForMeta,convertedFromOffice:true}:{}),pages,visual:effectiveExt==='pdf'||!!pages[0].scan,hasEmbeddedImages:!convertedFromOffice&&pages.some(p=>p.images?.length>0),...(!convertedFromOffice&&['doc','docx','ppt','pptx'].includes(ext)?{_officeV67:true}:{}),...(pageMeta.toc?.length>=2?{toc:pageMeta.toc}:{})}
           ensureDocScanMeta(s,d)
           if(!nodes.includes(r))break
           await file(r,d,'put',storeBlob)
@@ -2527,7 +2711,7 @@ const Study=(()=>{
           }finally{if(signal)signal.removeEventListener('abort',abortRender)}
           if(needPdfText){
             try{
-              const lib=await pdfModule
+              const lib=await loadPdfModule()
               const rawItems=(await p.getTextContent()).items
               canvas.lines=L.visiblePDF(rawItems,d.pages[i].filterMicro??d.pages[i].slide).filter(t=>t.str).map(t=>{
                 const [a,b,c,h,x,y]=lib.Util.transform(vp.transform,t.transform)
@@ -2711,10 +2895,464 @@ const Study=(()=>{
     e.replaceChildren(u.importing||'')
   }
 
-  // Unified material importer: local files and AI-collected materials (clean 2-mode dialog, video removed).
+  function formatFileSizeShort(bytes){
+    const n=Math.max(0,Number(bytes)||0)
+    if(n>=1024*1024*1024) return (n/(1024*1024*1024)).toFixed(2)+' GB'
+    if(n>=1024*1024) return (n/(1024*1024)).toFixed(1)+' MB'
+    if(n>=1024) return Math.round(n/1024)+' KB'
+    return n+' B'
+  }
+  async function resolveRemoteLink(payload){
+    if(local) throw Error('链接导入需要在本地运行 ForkLearn 应用')
+    const body=typeof payload==='string'?{url:payload.trim()}:payload
+    const res=await fetch('/api/zyxf/resolve',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','X-ForkLearn-Agent':'api'},
+      body:JSON.stringify(body)
+    })
+    const data=await res.json().catch(()=>({}))
+    if(!res.ok||!data.ok) throw Error(data.error||`解析链接失败（HTTP ${res.status}）`)
+    return data
+  }
+  const downloadAndIngestZyxf=safe(async(r,origin,selectedItems)=>{
+    const items=(selectedItems||[]).filter(Boolean)
+    if(!items.length) return
+    const regularFiles=[]
+    const archiveBuffers=[]
+    const failed=[]
+    const u=r?ui(r):null
+    if(u&&u.importing) throw Error('请等待当前导入完成')
+    let done=0
+    const reportDl=label=>{
+      if(!r||!u) return
+      u.importing=label
+      if(current(r)&&$('.studyStatus')) $('.studyStatus').textContent=label
+      syncGlobalProgress(r)
+    }
+    try{
+      if(r){
+        reportDl(`正在从链接下载资料（0/${items.length}）…`)
+        notice(`开始从链接下载 ${items.length} 份资料…`)
+      } else {
+        notice(`正在下载课程包（0/${items.length}）…`)
+      }
+      let cursor=0
+      const workers=Array.from({length:Math.min(2,items.length)},async()=>{
+        while(cursor<items.length){
+          const item=items[cursor++]
+          if(r&&!nodes.includes(r)) break
+          reportDl(`正在下载 (${done+1}/${items.length}) · ${item.name}`)
+          try{
+            const res=await fetch('/api/zyxf/fetch',{
+              method:'POST',
+              headers:{'Content-Type':'application/json','X-ForkLearn-Agent':'api'},
+              body:JSON.stringify({origin,fileId:item.id,preferPreview:true})
+            })
+            if(!res.ok){
+              const j=await res.json().catch(()=>({}))
+              throw Error(j.error||`HTTP ${res.status}`)
+            }
+            const ab=await res.arrayBuffer()
+            const rawName=res.headers.get('X-ForkLearn-Filename')
+            const fileName=rawName?decodeURIComponent(rawName):item.name
+            const origExt=(res.headers.get('X-ForkLearn-Orig-Ext')||item.ext||'').toLowerCase()
+            const isConvertedPdf=res.headers.get('X-ForkLearn-Converted-Pdf')==='1'
+            const ct=res.headers.get('Content-Type')||(isConvertedPdf?'application/pdf':'application/octet-stream')
+            if(origExt==='forklearn'||item.isArchive){
+              archiveBuffers.push({name:fileName,bytes:ab})
+            }else{
+              const f=new File([ab],fileName,{type:ct})
+              if(item.relPath) f._relPath=item.relPath
+              if(isConvertedPdf){
+                f._preConvertedPdf=true
+                f._origExt=origExt
+              }
+              regularFiles.push(f)
+            }
+          }catch(err){
+            failed.push(`${item.name}（${err.message}）`)
+          }
+          done++
+          reportDl(`已下载 (${done}/${items.length}) · ${item.name}`)
+        }
+      })
+      await Promise.all(workers)
+    }finally{
+      if(u){u.importing='';if(r)syncGlobalProgress(r)}
+    }
+    for(const arch of archiveBuffers){
+      try{
+        if(typeof importArchiveBytes==='function') await importArchiveBytes(arch.bytes)
+      }catch(err){
+        failed.push(`${arch.name}（${err.message}）`)
+      }
+    }
+    if(r&&regularFiles.length&&nodes.includes(r)){
+      await addFiles(r,regularFiles)
+    }
+    if(failed.length){
+      notice(`部分资料下载失败（${failed.length} 份）：`+failed.slice(0,2).join('；'))
+    }
+  })
+  function openLinkImportModal(initialUrl='',{targetTopic=null,suggestedTitleOverride=''}={}){
+    if(local){notice('链接导入需要在本地运行 ForkLearn 应用');return}
+    const wrap=box('linkImportWrap')
+    const urlRow=box('linkImportRow')
+    const urlInput=input('实验性功能，粘贴资料或目录链接',initialUrl||'')
+    urlInput.maxLength=2048
+    const parseBtn=btn('解析链接',()=>runResolve(),'border')
+    urlRow.append(urlInput,parseBtn)
+    const statusBox=box('linkImportStatus')
+    const previewBox=box('linkImportPreview')
+    wrap.append(urlRow,statusBox,previewBox)
+
+    let currentView=null
+    let resolving=false
+    let browsing=false
+    const selectedMap=new Map() // fileId -> fileObj (persists across folder navigation)
+    const folderCache=new Map() // folderId -> resolved folder view
+    const folderFilesCache=new Map() // folderId -> recursive supported file list
+    const pickingFolderIds=new Set()
+    let targetMode=targetTopic?'existing':'new'
+    let pickedTopicId=targetTopic?.id||''
+    let newTopicTitle=suggestedTitleOverride||''
+    let titleTouched=Boolean(suggestedTitleOverride)
+    let modalToken=''
+
+    const syncOk=()=>{
+      if(!dialog.open||dialog.dataset.seq!==modalToken) return
+      const ok=$('#ok')
+      if(!ok) return
+      if(!currentView){
+        ok.textContent=resolving?'解析中…':'解析链接'
+        ok.disabled=resolving||!urlInput.value.trim()
+        return
+      }
+      const n=selectedMap.size
+      ok.textContent=n>0?`开始导入（${n} 份）`:'开始导入'
+      ok.disabled=resolving||browsing||n===0
+    }
+
+    const currentRelPrefix=view=>{
+      const crumbs=Array.isArray(view?.breadcrumbs)?view.breadcrumbs:[]
+      return crumbs.length>1?crumbs.slice(1).map(b=>b.name).join('/'):''
+    }
+
+    const countSelectedUnderSubfolder=(view,sub)=>{
+      const base=currentRelPrefix(view)
+      const subPrefix=(base?`${base}/${sub.name}/`:`${sub.name}/`)
+      let n=0
+      for(const f of selectedMap.values()){
+        if(f.folderId===sub.id||(f.relPath&&f.relPath.startsWith(subPrefix))) n++
+      }
+      return n
+    }
+
+    const navigateToFolder=async folderId=>{
+      if(!currentView?.origin||!folderId||browsing) return
+      const cached=folderCache.get(folderId)
+      if(cached){
+        currentView=cached
+        statusBox.className='linkImportStatus'
+        statusBox.textContent=''
+        renderResolved()
+        return
+      }
+      browsing=true
+      statusBox.className='linkImportStatus isLoading'
+      statusBox.textContent='正在打开目录…'
+      syncOk()
+      try{
+        const data=await resolveRemoteLink({origin:currentView.origin,folderId})
+        if(!dialog.open||dialog.dataset.seq!==modalToken) return
+        folderCache.set(folderId,data)
+        currentView=data
+        statusBox.className='linkImportStatus'
+        statusBox.textContent=''
+        renderResolved()
+      }catch(err){
+        if(!dialog.open||dialog.dataset.seq!==modalToken) return
+        statusBox.className='linkImportStatus isError'
+        statusBox.textContent=err.message||'打开目录失败'
+      }finally{
+        browsing=false
+        syncOk()
+      }
+    }
+
+    const toggleWholeSubfolder=async sub=>{
+      if(!currentView?.origin||!sub?.id||pickingFolderIds.has(sub.id)) return
+      pickingFolderIds.add(sub.id)
+      renderResolved()
+      try{
+        let files=folderFilesCache.get(sub.id)
+        if(!files){
+          const data=await resolveRemoteLink({origin:currentView.origin,folderId:sub.id,recursive:true})
+          if(!dialog.open||dialog.dataset.seq!==modalToken) return
+          files=(data.files||[]).filter(f=>f.supported)
+          folderFilesCache.set(sub.id,files)
+        }
+        if(!files.length){
+          statusBox.className='linkImportStatus'
+          statusBox.textContent=`「${sub.name}」中没有可直接导入的文件`
+        }else{
+          const allPicked=files.every(f=>selectedMap.has(f.id))
+          if(allPicked){
+            files.forEach(f=>selectedMap.delete(f.id))
+          }else{
+            files.forEach(f=>selectedMap.set(f.id,f))
+          }
+          statusBox.className='linkImportStatus'
+          statusBox.textContent=''
+        }
+      }catch(err){
+        if(!dialog.open||dialog.dataset.seq!==modalToken) return
+        statusBox.className='linkImportStatus isError'
+        statusBox.textContent=err.message||'读取子目录失败'
+      }finally{
+        pickingFolderIds.delete(sub.id)
+        if(dialog.open&&dialog.dataset.seq===modalToken) renderResolved()
+      }
+    }
+
+    const renderResolved=()=>{
+      previewBox.replaceChildren()
+      if(!currentView){syncOk();return}
+      const hostLabel=(()=>{try{return new URL(currentView.origin).host}catch{return currentView.origin}})()
+      const crumbs=Array.isArray(currentView.breadcrumbs)?currentView.breadcrumbs:[]
+      const metaTop=el('div','linkMetaTop',el('span','linkSourceChip','来源：'+hostLabel))
+      if(crumbs.length){
+        const crumbBar=el('nav','linkCrumbBar')
+        crumbs.forEach((b,idx)=>{
+          if(idx>0) crumbBar.append(el('span','linkCrumbSep','/'))
+          const isLast=idx===crumbs.length-1&&currentView.kind==='folder'
+          if(isLast){
+            crumbBar.append(el('span','linkCrumbCur',b.name))
+          }else{
+            const cb=el('button','linkCrumbBtn',b.name)
+            cb.type='button'
+            cb.onclick=()=>navigateToFolder(b.id)
+            crumbBar.append(cb)
+          }
+        })
+        metaTop.append(crumbBar)
+      }
+      if(currentView.kind==='file'&&currentView.folderId>0){
+        const browseBtn=el('button','linkBrowseDirBtn','浏览同目录 ›')
+        browseBtn.type='button'
+        browseBtn.onclick=()=>navigateToFolder(currentView.folderId)
+        metaTop.append(browseBtn)
+      }
+      previewBox.append(box('linkMetaCard',metaTop))
+
+      const pickedArr=[...selectedMap.values()]
+      const onlyArchives=pickedArr.length>0&&pickedArr.every(f=>f.isArchive)
+      if(!targetTopic&&!onlyArchives){
+        const studyRoots=nodes.filter(n=>!n.parent&&!n.archived&&n.study)
+        const targetCard=box('linkTargetCard')
+        const targetLabel=el('div','linkSectionLabel','导入位置')
+        const modeSeg=box('importSegs')
+        const titleField=input('输入新课程名称',newTopicTitle||currentView.suggestedTitle||'新课程')
+        titleField.maxLength=100
+        titleField.oninput=()=>{newTopicTitle=titleField.value;titleTouched=true}
+        const topicSelect=choice(
+          studyRoots.map(t=>[t.id,t.title+'（'+(t.study?.docs?.length||0)+' 份资料）']),
+          pickedTopicId||(studyRoots[0]?.id||'')
+        )
+        if(!pickedTopicId&&studyRoots[0]) pickedTopicId=studyRoots[0].id
+        topicSelect.onchange=()=>{pickedTopicId=topicSelect.value}
+        const drawTarget=()=>{
+          modeSeg.replaceChildren(
+            btn('新建学习主题',()=>{targetMode='new';drawTarget()},targetMode==='new'?'segBtn on':'segBtn'),
+            ...(studyRoots.length?[btn('导入到已有主题',()=>{targetMode='existing';drawTarget()},targetMode==='existing'?'segBtn on':'segBtn')]:[])
+          )
+          targetCard.replaceChildren(targetLabel,modeSeg,targetMode==='new'?titleField:topicSelect)
+        }
+        drawTarget()
+        previewBox.append(targetCard)
+      }else if(targetTopic&&!onlyArchives){
+        previewBox.append(hint('将导入到当前学习主题：「'+targetTopic.title+'」'))
+      }
+
+      const subFolders=Array.isArray(currentView.folders)?currentView.folders:[]
+      const curFiles=Array.isArray(currentView.files)?currentView.files:[]
+      const curSupported=curFiles.filter(f=>f.supported)
+      const curPickedCount=curSupported.filter(f=>selectedMap.has(f.id)).length
+      const listCard=box('linkFileListCard')
+
+      const headLeft=box('linkHeadLeft')
+      if(currentView.kind==='folder'&&crumbs.length>1){
+        const parentCrumb=crumbs[crumbs.length-2]
+        const backBtn=btn('← 返回上级',()=>navigateToFolder(parentCrumb.id),'border')
+        backBtn.classList.add('linkBackBtn')
+        headLeft.append(backBtn)
+      }
+      const summaryParts=[]
+      if(subFolders.length) summaryParts.push(`${subFolders.length} 个子目录`)
+      if(curFiles.length) summaryParts.push(`${curFiles.length} 份文件`)
+      headLeft.append(el('span','',summaryParts.join(' · ')||'空目录'))
+
+      const headRight=box('linkHeadRight')
+      if(curSupported.length){
+        const allCurPicked=curPickedCount===curSupported.length
+        headRight.append(btn(allCurPicked?'取消本目录':'全选本目录',()=>{
+          if(allCurPicked) curSupported.forEach(f=>selectedMap.delete(f.id))
+          else curSupported.forEach(f=>selectedMap.set(f.id,f))
+          renderResolved()
+        },'border'))
+      }
+      listCard.append(box('linkFileListHead',headLeft,headRight))
+
+      const listBody=box('linkFileList')
+      if(!subFolders.length&&!curFiles.length){
+        listBody.append(el('div','linkEmptyDir','该目录下暂无可浏览的资料'))
+      }
+      for(const sub of subFolders){
+        const rowEl=el('div','linkFolderRow')
+        rowEl.tabIndex=0
+        rowEl.setAttribute('role','button')
+        rowEl.onclick=()=>navigateToFolder(sub.id)
+        rowEl.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();navigateToFolder(sub.id)}}
+        const icWrap=el('span','linkFolderIcon')
+        icWrap.append(icon('folder',17))
+        const pickedInSub=countSelectedUnderSubfolder(currentView,sub)
+        const cachedSubFiles=folderFilesCache.get(sub.id)
+        const allSubPicked=Boolean(cachedSubFiles&&cachedSubFiles.length&&cachedSubFiles.every(f=>selectedMap.has(f.id)))
+        const infoCol=box('linkFileInfo',
+          el('div','linkFolderTitleRow',
+            el('span','linkFileName',sub.name),
+            pickedInSub?el('span','linkBadge isPdf',`已选 ${pickedInSub} 份`):''
+          ),
+          sub.size?el('div','linkFileSub',formatFileSizeShort(sub.size)):''
+        )
+        const acts=box('linkFolderActs')
+        const pickSubBtn=el('button','linkSubPickBtn',pickingFolderIds.has(sub.id)?'读取中…':(allSubPicked?'取消此夹':'全选此夹'))
+        pickSubBtn.type='button'
+        pickSubBtn.disabled=pickingFolderIds.has(sub.id)
+        pickSubBtn.onclick=e=>{e.stopPropagation();toggleWholeSubfolder(sub)}
+        acts.append(pickSubBtn,el('span','linkFolderArrow','›'))
+        rowEl.append(icWrap,infoCol,acts)
+        listBody.append(rowEl)
+      }
+      for(const f of curFiles){
+        const item=el('label','linkFileRow'+(f.supported?'':' isDisabled'))
+        const cb=el('input');cb.type='checkbox';cb.disabled=!f.supported;cb.checked=selectedMap.has(f.id)
+        cb.onchange=()=>{
+          if(cb.checked) selectedMap.set(f.id,f)
+          else selectedMap.delete(f.id)
+          renderResolved()
+        }
+        const infoCol=box('linkFileInfo',
+          el('div','linkFileName',f.name),
+          el('div','linkFileSub',
+            formatFileSizeShort(f.size)+(f.reason?' · '+f.reason:'')
+          )
+        )
+        const badges=box('linkFileBadges')
+        if(f.isArchive) badges.append(el('span','linkBadge isArchive','课程包'))
+        else if(f.hasPreview) badges.append(el('span','linkBadge isPdf','PDF 秒导'))
+        item.append(cb,infoCol,badges)
+        listBody.append(item)
+      }
+      listCard.append(listBody)
+      previewBox.append(listCard)
+
+      const totalSelectedBytes=pickedArr.reduce((s,f)=>s+(f.size||0),0)
+      const selBar=box('linkSelectedBar',
+        el('span','linkSelectedSummary',
+          pickedArr.length
+            ?`已选 ${pickedArr.length} 份资料（共 ${formatFileSizeShort(totalSelectedBytes)}）`
+            :(subFolders.length?'点开上方目录勾选所需资料，或直接点「全选此夹」':'请勾选至少一份资料')
+        ),
+        pickedArr.length?btn('清空已选',()=>{selectedMap.clear();renderResolved()},'border'):''
+      )
+      previewBox.append(selBar)
+      syncOk()
+    }
+
+    const runResolve=async()=>{
+      const raw=urlInput.value.trim()
+      if(!raw||resolving) return
+      resolving=true
+      currentView=null
+      selectedMap.clear()
+      folderCache.clear()
+      folderFilesCache.clear()
+      previewBox.replaceChildren()
+      statusBox.className='linkImportStatus isLoading'
+      statusBox.textContent='正在解析资料链接…'
+      parseBtn.disabled=true
+      syncOk()
+      try{
+        const data=await resolveRemoteLink(raw)
+        if(!dialog.open||dialog.dataset.seq!==modalToken) return
+        currentView=data
+        if(data.kind==='folder'&&data.folderId) folderCache.set(data.folderId,data)
+        // Auto-select for single-file links or leaf folders (no subfolders) so common 1-click imports stay effortless
+        if(data.kind==='file'||!(data.folders&&data.folders.length)){
+          for(const f of (data.files||[])){
+            if(f.supported) selectedMap.set(f.id,f)
+          }
+        }
+        if(!titleTouched) newTopicTitle=data.suggestedTitle||''
+        statusBox.className='linkImportStatus'
+        statusBox.textContent=''
+        renderResolved()
+      }catch(err){
+        if(!dialog.open||dialog.dataset.seq!==modalToken) return
+        statusBox.className='linkImportStatus isError'
+        statusBox.textContent=err.message||'解析链接失败'
+        syncOk()
+      }finally{
+        resolving=false
+        parseBtn.disabled=false
+        syncOk()
+      }
+    }
+
+    urlInput.oninput=()=>{
+      if(currentView){
+        currentView=null;selectedMap.clear();folderCache.clear();folderFilesCache.clear()
+        previewBox.replaceChildren();statusBox.textContent=''
+      }
+      syncOk()
+    }
+    urlInput.onkeydown=e=>{
+      if(e.key==='Enter'&&!currentView){e.preventDefault();runResolve()}
+    }
+
+    modal('从链接导入资料',[wrap],'解析链接',()=>{
+      if(!currentView){
+        runResolve()
+        return false
+      }
+      const picked=[...selectedMap.values()]
+      if(!picked.length) throw Error('请至少勾选一份要导入的资料')
+      const onlyArchives=picked.every(f=>f.isArchive)
+      let destTopic=targetTopic
+      if(!destTopic&&!onlyArchives){
+        if(targetMode==='existing'){
+          destTopic=nodes.find(n=>n.id===pickedTopicId&&n.study)
+          if(!destTopic) throw Error('请选择目标学习主题')
+          topicTab=true;view='read';openNode(destTopic,true)
+        }else{
+          const finalTitle=(newTopicTitle||currentView.suggestedTitle||'新课程').trim()
+          if(!finalTitle) throw Error('请填写学习主题名称')
+          destTopic=createTopicNode(finalTitle)
+        }
+      }
+      const originToFetch=currentView.origin
+      setTimeout(()=>downloadAndIngestZyxf(destTopic,originToFetch,picked),0)
+    })
+    modalToken=dialog.dataset.seq
+    syncOk()
+    if(initialUrl&&String(initialUrl).trim()) runResolve()
+  }
+
+  // Unified material importer: local files, ZYXF share link import, and AI-collected materials.
   function importMaterialModal(r,initialTab='file',filePicker=null){
     const s=r.study,u=ui(r)
-    let tab=initialTab==='ai'?'ai':'file'
+    let tab=initialTab==='ai'?'ai':(initialTab==='link'&&!local?'link':'file')
     const segBar=box('importSegs'),paneWrap=box('importBody')
     const picker=filePicker||(()=>{
       const p=el('input');p.type='file';p.hidden=true;p.multiple=true
@@ -2729,6 +3367,8 @@ const Study=(()=>{
       return p
     })()
 
+    const linkUrlInput=input('实验性功能，如果您不知道是什么请留空')
+    linkUrlInput.maxLength=2048
     const aiName=input('资料标题，例如：'+r.title+' · 核心考点与典型例题',r.title+' · AI 搜集资料')
     const aiQuery=input('写下需要搜集整理的范围、公式推导或常考题型…','',true)
     aiQuery.rows=4
@@ -2740,11 +3380,12 @@ const Study=(()=>{
       if(foot)foot.hidden=tab==='file'
       if(!ok)return
       ok.hidden=tab==='file'
-      ok.textContent='开始 AI 搜集'
+      ok.textContent=tab==='link'?'解析并选择资料':'开始 AI 搜集'
     }
     const drawTab=()=>{
       segBar.replaceChildren(
         btn('本地文件',()=>{tab='file';drawTab()},tab==='file'?'segBtn on':'segBtn'),
+        ...(!local?[btn('链接导入',()=>{tab='link';drawTab()},tab==='link'?'segBtn on':'segBtn')]:[]),
         btn('AI 搜集资料',()=>{tab='ai';drawTab()},tab==='ai'?'segBtn on':'segBtn')
       )
       paneWrap.replaceChildren()
@@ -2756,6 +3397,12 @@ const Study=(()=>{
         pickBox.ondragleave=()=>pickBox.classList.remove('dropping')
         pickBox.ondrop=async e=>{e.preventDefault();dialog.close();const dropped=await collectDroppedFiles(e.dataTransfer);if(dropped.length)addFiles(r,dropped)}
         paneWrap.append(picker,dirPicker,pickBox)
+      }else if(tab==='link'){
+        paneWrap.append(
+          hint('实验性功能：粘贴受支持资料站的分享链接或 forklearn:// 链接，自动拉取导入当前主题。'),
+          linkUrlInput
+        )
+        setTimeout(()=>linkUrlInput.focus(),0)
       }else{
         paneWrap.append(aiName,aiRef,aiQuery)
       }
@@ -2764,6 +3411,12 @@ const Study=(()=>{
 
     modal('导入资料',[segBar,paneWrap],'确定',()=>{
       if(tab==='file'){picker.click();return}
+      if(tab==='link'){
+        const rawUrl=linkUrlInput.value.trim()
+        if(!rawUrl) throw Error('请粘贴资料或目录链接')
+        setTimeout(()=>openLinkImportModal(rawUrl,{targetTopic:r}),0)
+        return
+      }
       if(!aiName.value.trim())throw Error('请填写资料标题')
       const refDoc=aiRef.value&&doc(s,aiRef.value)
       const refPfx=refDoc?getStudyPrefix(r,{targetDoc:refDoc}):null
@@ -2978,8 +3631,12 @@ const Study=(()=>{
       b.append(picker,status)
       requestAnimationFrame(()=>{if(status.isConnected)updateStatus(r)})
       b.append(box('dropArea',icon('book',33),el('h3','','导入课程资料'),
-        hint('支持 PDF / PPT / Word / Markdown / 图片，也可使用 AI 搜集资料'),
-        row(btn('本地文件',()=>picker.click(),'primary'),btn('AI 搜集资料',()=>importMaterialModal(r,'ai',picker),'border'))))
+        hint('支持 PDF / PPT / Word / Markdown / 图片，也可通过链接或 AI 搜集导入'),
+        row(
+          btn('本地文件',()=>picker.click(),'primary'),
+          ...(!local?[btn('链接导入',()=>importMaterialModal(r,'link',picker),'border')]:[]),
+          btn('AI 搜集资料',()=>importMaterialModal(r,'ai',picker),'border')
+        )))
       return
     }
 
@@ -11788,7 +12445,7 @@ const Study=(()=>{
     })
   }
 
-  return {create,demo,loadDemo,init,switchTo,welcome,panel,remember,prepare,link,message,highlight,cleanup,validate,
+  return {create,importFromLink:openLinkImportModal,demo,loadDemo,init,switchTo,welcome,panel,remember,prepare,link,message,highlight,cleanup,validate,
     getRenderDiagnostics,recoverVisibleSlidesAfterGpuReset,
     addNote:note,removeNote,bookmarksOf,chapterMaterialBookmarks,canReusePanel,syncNavInPlace,bindScrollSync,suppressScrollSync,
     syncBranchPage,resolveBranchPageRef,chapterEmptyCard,viewSection,isOutlineReady,openCoursePractice,

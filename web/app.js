@@ -24,6 +24,7 @@ const paths={
   merge:'M6 4v10a4 4 0 0 0 4 4h8 M15 15l3 3-3 3 M18 4v6a2 2 0 0 1-2 2h-4',
   compare:'M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M12 3v18',
   note:'M4 4h16v16H4z M8 9h8 M8 13h8 M8 17h5',
+  folder:'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   pin:'M12 17v5M9 4h6l-1 6 3 3H7l3-3z',
   sun:'M12 4V2m0 20v-2M4.93 4.93 3.51 3.51m16.98 16.98-1.42-1.42M2 12h2m16 0h2M4.93 19.07l-1.42 1.42M20.49 3.51l-1.42 1.42M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
   moon:'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z'
@@ -2650,7 +2651,7 @@ function agentsPage(focusEngine='') {
 }
 
 // Unified clean single-card API Key form: Base URL + 3 standard wire formats + API Key + Model (runs directly in-process, zero CLI required).
-function buildUnifiedApiKeyForm({submitLabel='保存',backLabel='',onBack=null,onSaved=null,prefill=true}={}) {
+function buildUnifiedApiKeyForm({submitLabel='保存',backLabel='',onBack=null,onSaved=null,onGuide=null,prefill=true}={}) {
   const initAgent=prefill?activeKeyAgent():'codex'
   const initPlatform=keyed[initAgent]||'openai'
   const initSt=prefill?(keyStatus[initPlatform]||{}):{}
@@ -2737,9 +2738,18 @@ function buildUnifiedApiKeyForm({submitLabel='保存',backLabel='',onBack=null,o
   }
   const baseWrap=el('div','apiField')
   baseWrap.append(baseHead,baseIn)
+  const keyHead=el('div','apiFieldHead',
+    el('span','','API Key'),
+    button(null,'DeepSeek 教程',()=>{
+      if(onGuide) onGuide()
+      else if(typeof openDeepSeekGuideModal==='function') openDeepSeekGuideModal(()=>settings('keys'))
+    },'chipBtn dsGuideTriggerBtn')
+  )
+  const keyWrap=el('div','apiField')
+  keyWrap.append(keyHead,keyIn)
   form.append(baseWrap)
   mkField('API 格式',wireSel)
-  mkField('API Key',keyIn)
+  form.append(keyWrap)
   mkField('模型',mRow)
   form.append(chips)
   form.append(keep)
@@ -5373,9 +5383,57 @@ function maybeShowOnboarding() {
   openOnboardingModal(1)
 }
 
+const DEEPSEEK_CONSOLE_URL='https://platform.deepseek.com/api_keys'
+const SITE_GUIDE_URL='https://forklearn.ythqwq.xyz/#guide'
+
+function buildDeepSeekGuideView({onBack=null,backLabel='← 返回粘贴 Key'}={}) {
+  const wrap=el('div','dsGuideWrap')
+  const lead=el('p','dsGuideLead','无需科学上网、无需买会员。首次充 5–10 元即可用很久，按实际用量扣费。')
+  const steps=el('ol','dsGuideSteps')
+  const items=[
+    ['打开 DeepSeek 开放平台','点击下方按钮打开官网，用手机号或微信登录。'],
+    ['充值少量余额','在页面左侧点「充值」，微信 / 支付宝先充 5–10 元即可。'],
+    ['创建并复制 API Key','点左侧「API keys」→「创建 API key」，随便命名（如 ForkLearn），创建后立刻点复制（sk- 开头）。'],
+    ['粘贴回 ForkLearn','回到绑定页粘贴刚才复制的密钥，点「继续」即自动完成配置。']
+  ]
+  items.forEach(([title,desc],idx)=>{
+    const li=el('li','dsGuideStep')
+    const num=el('span','dsGuideNum',String(idx+1))
+    const body=el('div','dsGuideStepBody',el('strong','',title),el('span','',desc))
+    li.append(num,body)
+    steps.append(li)
+  })
+  const actions=el('div','dsGuideActions')
+  const openConsole=el('a','primary dsGuideOpenBtn','打开 DeepSeek 开放平台 ↗')
+  openConsole.href=DEEPSEEK_CONSOLE_URL;openConsole.target='_blank';openConsole.rel='noopener'
+  const openWebGuide=el('a','border dsGuideWebBtn','网页版教程 ↗')
+  openWebGuide.href=SITE_GUIDE_URL;openWebGuide.target='_blank';openWebGuide.rel='noopener'
+  actions.append(openConsole,openWebGuide)
+
+  const tip=el('p','dsGuideTip','提示：API Key 仅在创建时显示一次，如果忘记复制，删掉旧的重新创建一个即可。')
+  wrap.append(lead,steps,actions,tip)
+
+  if(onBack) {
+    const foot=el('div','onboardFoot')
+    foot.append(button(null,backLabel,onBack,'primary'))
+    wrap.append(foot)
+  }
+  return wrap
+}
+
+function openDeepSeekGuideModal(onReturn=null) {
+  const view=buildDeepSeekGuideView({
+    onBack:onReturn?()=>{dialog.close();onReturn()}:()=>dialog.close(),
+    backLabel:onReturn?'← 返回绑定':'我知道了'
+  })
+  modal('如何获取 DeepSeek API Key',[view])
+  $('dialog footer').hidden=true
+}
+
 function openOnboardingModal(initialStep=1) {
   let step=initialStep===2?2:1
-  let mode='deepseek' // 'deepseek' | 'subs' | 'custom'
+  let mode='deepseek' // 'deepseek' | 'guide' | 'subs' | 'custom'
+  let guideReturnMode='deepseek'
   const rootWrap=el('div','onboardModal')
   const markDone=()=>{if(!prefs.onboarded){prefs.onboarded=true;savePrefs()}}
 
@@ -5390,8 +5448,12 @@ function openOnboardingModal(initialStep=1) {
         const keyIn=el('input')
         keyIn.type='password';keyIn.autocomplete='new-password'
         keyIn.placeholder='sk-...'
-        const field=el('label','apiField')
-        field.append(el('span','','DeepSeek API Key'),keyIn)
+        const field=el('div','apiField')
+        const fieldHead=el('div','apiFieldHead',
+          el('span','','DeepSeek API Key'),
+          button(null,'使用教程',()=>{guideReturnMode='deepseek';mode='guide';renderStep()},'chipBtn dsGuideTriggerBtn')
+        )
+        field.append(fieldHead,keyIn)
         const errLine=el('p','error');errLine.hidden=true
         const showErr=msg=>{errLine.textContent=msg;errLine.hidden=!msg}
 
@@ -5437,6 +5499,12 @@ function openOnboardingModal(initialStep=1) {
         form.append(field,errLine,nextBtn,divider,altRow)
         rootWrap.append(form)
         requestAnimationFrame(()=>keyIn.focus())
+      } else if(mode==='guide') {
+        $('dialog h2').textContent='如何获取 DeepSeek API Key'
+        rootWrap.append(buildDeepSeekGuideView({
+          onBack:()=>{mode=guideReturnMode;renderStep()},
+          backLabel:guideReturnMode==='custom'?'← 返回填写':'← 返回粘贴 Key'
+        }))
       } else if(mode==='subs') {
         $('dialog h2').textContent='使用已有订阅'
         const listWrap=el('div','onboardSubsList')
@@ -5461,6 +5529,7 @@ function openOnboardingModal(initialStep=1) {
           backLabel:'← 返回',
           prefill:false,
           onBack:()=>{mode='deepseek';renderStep()},
+          onGuide:()=>{guideReturnMode='custom';mode='guide';renderStep()},
           onSaved:()=>{markDone();step=2;renderStep()}
         })
         rootWrap.append(card)
@@ -5498,8 +5567,15 @@ function openOnboardingModal(initialStep=1) {
 }
 
 function help() {
+  const quickBtns=el('div','helpQuickRow')
+  if(!local) {
+    quickBtns.append(
+      button('spark','打开绑定引导',()=>{dialog.close();openOnboardingModal(1)},'border'),
+      button(null,'DeepSeek 接入教程',()=>{dialog.close();openDeepSeekGuideModal(()=>help())},'border')
+    )
+  }
   modal('使用指南',[
-    ...(!local?[button('spark','打开绑定引导',()=>{dialog.close();openOnboardingModal(1)},'border')]:[]),
+    ...(!local?[quickBtns]:[]),
     el('strong','','学习主题'),
     el('p','','导入 PDF / PPT / Word / Markdown 生成大纲与分节精讲；看讲解时左右平滑同步，选判题即点即判。'),
     el('strong','','框选与分叉追问'),
@@ -5618,3 +5694,32 @@ document.onkeydown=e=>{
 })()
 init()
 loadConfig()
+;(function setupDeepLinkImport(){
+  let lastHandled={url:'',at:0}
+  function handleIncomingDeepLink(rawUrl){
+    const url=String(rawUrl||'').trim()
+    if(!url||local) return
+    const now=Date.now()
+    if(url===lastHandled.url&&now-lastHandled.at<1500) return
+    lastHandled={url,at:now}
+    if(window.__forklearnPendingDeepLink===url) delete window.__forklearnPendingDeepLink
+    if(dialog?.open) dialog.close()
+    topicTab=true
+    if(typeof Study?.importFromLink==='function') Study.importFromLink(url)
+  }
+  window.addEventListener('forklearn-deeplink',e=>handleIncomingDeepLink(e?.detail?.url))
+  const queryImport=(()=>{
+    try{
+      const params=new URLSearchParams(location.search)
+      const val=params.get('import')
+      if(val){
+        params.delete('import')
+        const qs=params.toString()
+        history.replaceState(null,'',location.pathname+(qs?'?'+qs:''))
+      }
+      return val||''
+    }catch{return ''}
+  })()
+  const bootUrl=window.__forklearnPendingDeepLink||queryImport
+  if(bootUrl) setTimeout(()=>handleIncomingDeepLink(bootUrl),120)
+})()

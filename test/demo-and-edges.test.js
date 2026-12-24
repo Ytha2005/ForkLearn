@@ -107,10 +107,15 @@ test('内置示范课 v3 完整性：真实计组 PDF、5 节大纲零缺页、#
   assert.equal(figInfo.mode,'stem','CPU 设计题应正确识别并裁切展示原题配图')
   assert.ok(figInfo.stemFigs.length===1)
 
-  // 7. Embedded ✦ 考前速记 + Notebook highlights + Quizzes
+  // 7. Embedded ✦ 考前速记 + Notebook highlights + Quizzes + practiceNode link
   assert.ok(r.messages.some(m=>m.role==='assistant'&&m.task==='review'&&m.text.includes('必背')),'根节点应预置考前速记')
   assert.ok(s.notes.length>=5,'笔记本应预置重点卡片')
   assert.ok(s.quizzes.length>=2,'应预置单节自测与跨章综合模拟卷')
+  const practiceNode=nodes.find(n=>n.quiz&&n.practice)
+  assert.ok(practiceNode,'示范课应包含可打开的单节习题节点（使用 practice 而非 chapter）')
+  assert.equal(practiceNode.practice,s.sections[1].id,'practiceNode.practice 应指向对应小节 ID')
+  assert.equal(s.quizzes[0].node,practiceNode.id,'首套单节习题的 node 应绑定到 practiceNode.id')
+  assert.equal(s.quizzes[0].sec,practiceNode.practice,'首套单节习题的 sec 应与 practiceNode.practice 一致')
 })
 
 test('服务端 /demo/* 静态路由安全放行示范 PDF/JS 并阻止路径穿越',async t=>{
@@ -294,13 +299,20 @@ test('课件防白屏与渲染韧性：/pdf/iccs 路由、脱敏渲染诊断、�
   const {buildSanitizedDiagnostics}=require('../diagnostics')
   const dir=tmp(t)
 
-  // 1. /pdf/iccs/*.icc served cleanly & traversal blocked
+  // 1. /pdf/* static assets (worker, icc) served with long-lived cache & traversal blocked
   const s=createServer(async()=>({answer:'ok'}),undefined,undefined,{backupDir:dir})
   await new Promise((ok,no)=>s.on('error',no).listen(0,'127.0.0.1',ok))
   t.after(()=>s.close())
   const base='http://127.0.0.1:'+s.address().port
+  const workerRes=await fetch(base+'/pdf/build/pdf.worker.min.mjs')
+  assert.equal(workerRes.status,200)
+  assert.match(workerRes.headers.get('content-type')||'',/text\/javascript/)
+  assert.match(workerRes.headers.get('cache-control')||'',/public,\s*max-age=86400/)
+  assert.ok((await workerRes.text()).length>50000,'pdf.worker.min.mjs 内容应完整')
+  assert.equal((await fetch(base+'/pdf/build/../package.json')).status,404)
   const iccRes=await fetch(base+'/pdf/iccs/CGATS001Compat-v2-micro.icc')
   assert.equal(iccRes.status,200)
+  assert.match(iccRes.headers.get('cache-control')||'',/public,\s*max-age=86400/)
   assert.ok((await iccRes.arrayBuffer()).byteLength>1000)
   assert.equal((await fetch(base+'/pdf/iccs/../package.json')).status,404)
 
@@ -327,6 +339,11 @@ test('课件防白屏与渲染韧性：/pdf/iccs 路由、脱敏渲染诊断、�
   // 3. Source invariants across web/study.js, office-convert.js, and desktop/main.js
   const studySrc=fs.readFileSync(join(__dirname,'../web/study.js'),'utf8')
   assert.match(studySrc,/getSharedPdfWorker/,'应复用单个共享 PDFWorker 避免多份 PDF 派生十余个 Worker 吃爆内存')
+  assert.match(studySrc,/ensurePdfWorkerBlobUrl/,'应将 pdf.worker.min.mjs 预加载到内存 Blob URL 避免批量导入重复拉取')
+  assert.match(studySrc,/installSafeFakeWorkerLoader/,'应接管 PDF.js _setupFakeWorkerGlobal 防止瞬时失败永久锁死假 Worker')
+  assert.match(studySrc,/office-pdf-parse-fallback/,'Office 转 PDF 解析异常时必须自动回退纯 JS Office 解析器')
+  assert.ok(!/parsePDF\([\s\S]{0,160}dedicatedWorker:\s*true/.test(studySrc),'parsePDF 不得为每个文件派生独立 Worker')
+  assert.ok(!/await\s+pdfModule\b/.test(studySrc),'不得直接 await pdfModule，须统一走可重试的 loadPdfModule()')
   assert.match(studySrc,/willReadFrequently:true/,'rasterCache 离屏缓存应使用 CPU SkBitmap 避免占满 GPU 显存及丢上下文变白屏')
   assert.match(studySrc,/MAX_RASTER_CACHE_BYTES=88\*1024\*1024/,'rasterCache 应严格按字节上限淘汰并释放 canvas')
   assert.match(studySrc,/withRenderTimeout\(/,'PDF/PPTX 渲染必须有超时熔断防止 activeRasters 永久死锁')

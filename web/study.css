@@ -404,6 +404,70 @@ dialog:has(.planPreview),dialog:has(.batchPanel){width:min(94vw,660px)}
 .importDetails{border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:#fafcfb}
 .importDetails summary{cursor:pointer;font-size:12.5px;color:var(--green);font-weight:550}
 .importDetails textarea{margin-top:8px;height:110px!important}
+.createLinkDivider{margin:4px 0 0;font-size:12.5px}
+dialog:has(.linkImportWrap){width:min(94vw,600px)}
+#body:has(.linkImportWrap){max-height:78vh;overflow:auto;padding-right:2px}
+.linkImportWrap{display:flex;flex-direction:column;gap:10px;min-width:0}
+.linkImportRow{display:flex;gap:8px;align-items:center}
+#body .linkImportRow input{width:auto;flex:1;min-width:0}
+.linkImportRow button{flex:none;white-space:nowrap}
+.linkImportStatus{font-size:12.5px;color:var(--muted)}
+.linkImportStatus:empty{display:none}
+.linkImportStatus.isLoading{color:var(--green)}
+.linkImportStatus.isError{color:#c93d33}
+.linkImportPreview{display:flex;flex-direction:column;gap:10px;min-width:0}
+.linkMetaCard{padding:9px 11px;border-radius:10px;background:#f4f8f6;border:1px solid var(--line)}
+.linkMetaTop{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.linkSourceChip{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;background:#dff3e9;color:var(--green)}
+.linkCrumbBar{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0;flex:1}
+.linkCrumbSep{color:var(--muted);font-size:12px}
+.linkCrumbCur{font-size:12.5px;font-weight:600;color:var(--ink)}
+.linkCrumbBtn{background:transparent;border:0;padding:1px 5px;border-radius:5px;font-size:12.5px;color:var(--green);cursor:pointer}
+.linkCrumbBtn:hover{background:#dff3e9}
+.linkBrowseDirBtn{margin-left:auto;background:transparent;border:1px solid #b8d8c9;padding:2px 8px;border-radius:7px;font-size:12px;font-weight:550;color:var(--green);cursor:pointer;white-space:nowrap}
+.linkBrowseDirBtn:hover{background:#e6f4ed}
+.linkTargetCard{display:flex;flex-direction:column;gap:8px}
+.linkSectionLabel{font-size:12.5px;font-weight:600;color:var(--ink)}
+.linkFileListCard{display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:11px;padding:8px 10px;background:#fafcfb}
+.linkFileListHead{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--muted);padding-bottom:4px;border-bottom:1px solid var(--line)}
+.linkHeadLeft,.linkHeadRight{display:flex;align-items:center;gap:8px;min-width:0}
+.linkFileListHead button{height:26px;padding:0 10px;font-size:12px;white-space:nowrap}
+.linkFileList{max-height:280px;overflow-y:auto;display:flex;flex-direction:column;gap:3px}
+.linkEmptyDir{padding:22px 10px;text-align:center;font-size:12.5px;color:var(--muted)}
+.linkFolderRow{display:flex;align-items:center;gap:10px;padding:8px 9px;border-radius:9px;cursor:pointer;transition:background .12s;min-width:0;width:100%}
+.linkFolderRow:hover{background:#eaf4ef}
+.linkFolderIcon{width:28px;height:28px;border-radius:8px;background:#e4f2eb;color:var(--green);display:inline-flex;align-items:center;justify-content:center;flex:none}
+.linkFolderTitleRow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.linkFolderActs{display:flex;align-items:center;gap:6px;flex:none}
+.linkSubPickBtn{height:25px;padding:0 9px;border-radius:7px;border:1px solid var(--line);background:white;color:var(--ink);font-size:11.5px;font-weight:550;cursor:pointer;white-space:nowrap}
+.linkSubPickBtn:hover:not(:disabled){border-color:var(--green);color:var(--green);background:#f2faf6}
+.linkSubPickBtn:disabled{opacity:.6;cursor:wait}
+.linkFolderArrow{font-size:16px;line-height:1;color:var(--muted);padding-left:2px}
+.linkFileRow{display:flex;align-items:flex-start;gap:10px;padding:7px 9px;border-radius:8px;cursor:pointer;transition:background .12s;min-width:0;width:100%}
+.linkFileRow:hover{background:#eef5f1}
+.linkFileRow.isDisabled{opacity:.55;cursor:not-allowed}
+.linkFileRow.isDisabled:hover{background:transparent}
+#body .linkFileRow input[type=checkbox]{width:16px;height:16px;min-width:16px;padding:0;margin:2px 0 0;flex:none;border:0;border-radius:4px;background:transparent;box-shadow:none;accent-color:var(--green);cursor:pointer}
+.linkFileInfo{flex:1;min-width:0}
+.linkFileName{font-size:13px;font-weight:500;color:var(--ink);word-break:break-word;line-height:1.4}
+.linkFileSub{font-size:11.5px;color:var(--muted);margin-top:2px;line-height:1.35}
+.linkFileBadges{display:flex;gap:4px;flex:none;align-self:center}
+.linkBadge{font-size:11px;font-weight:600;padding:1px 6px;border-radius:6px;white-space:nowrap}
+.linkBadge.isPdf{background:#dff3e9;color:#11644b}
+.linkBadge.isArchive{background:#e7eefc;color:#2758a6}
+.linkSelectedBar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;border-radius:9px;background:#f2f7f4;border:1px solid var(--line);font-size:12.5px;color:var(--ink)}
+.linkSelectedSummary{min-width:0}
+.linkSelectedBar button{height:26px;padding:0 10px;font-size:12px;flex:none}
+:root[data-theme="dark"] .linkMetaCard,:root[data-theme="dark"] .linkFileListCard,:root[data-theme="dark"] .linkSelectedBar{background:#16201c;border-color:#293b34}
+:root[data-theme="dark"] .linkSourceChip,:root[data-theme="dark"] .linkBadge.isPdf,:root[data-theme="dark"] .linkFolderIcon{background:#163b2d;color:#6de0b5}
+:root[data-theme="dark"] .linkBadge.isArchive{background:#1c2d4a;color:#93c2f9}
+:root[data-theme="dark"] .linkCrumbBtn{color:#6de0b5}
+:root[data-theme="dark"] .linkCrumbBtn:hover,:root[data-theme="dark"] .linkBrowseDirBtn:hover{background:#193b2e}
+:root[data-theme="dark"] .linkBrowseDirBtn{border-color:#2e5f4c;color:#6de0b5}
+:root[data-theme="dark"] .linkSubPickBtn{background:#1d2b26;border-color:#2f443c;color:#d6e6df}
+:root[data-theme="dark"] .linkSubPickBtn:hover:not(:disabled){border-color:#45c297;color:#6de0b5;background:#173429}
+:root[data-theme="dark"] .linkFolderRow:hover,:root[data-theme="dark"] .linkFileRow:hover{background:#1d2e27}
+:root[data-theme="dark"] .linkImportStatus.isError{color:#f7a7a1}
 .studyBody .planStatus{position:sticky;top:0;z-index:5}
 .slidePictures{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .slidePreview canvas{max-width:100%;background:white}
