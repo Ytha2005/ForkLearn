@@ -73,6 +73,17 @@ function computeConcurrencyCaps(sys=readSystemStats()) {
   return {cpus,totalMemGB,freeMemGB,load1,loadRatio,underPressure,cliRecommended,cliHardCap,apiRecommended,apiHardCap}
 }
 
+function sanitizeTraceErr(raw) {
+  return String(raw||'')
+    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi,'Bearer [REDACTED]')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g,'sk-[REDACTED]')
+    .replace(/[A-Za-z]:\\[^\s"'<>|]+/g,'[path]')
+    .replace(/\/(?:Users|home|var|tmp|opt|Applications|private)\/[^\s"'<>|]+/g,'[path]')
+    .replace(/\s+/g,' ')
+    .trim()
+    .slice(0,140)
+}
+
 function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{approvalTimeout=300000,batchCooldownMs=2000,fgGraceMs=180,fgWarmHoldMs=null,trace=()=>{},creds=credentials(null,proxyFetch),workspaces=join(dataDir,'workspaces'),backupDir=dataDir,system=readSystemStats,models=(e,extra)=>listModels(e,undefined,undefined,undefined,undefined,undefined,extra),directLlm=(run===runCLI?runDirectLLM:null),directFetch=proxyFetch,builtinOfficeRenderer=null,appVersion=APP_VERSION,shellVersion=SHELL_VERSION,baseRoot=BASE_ROOT,updatesDir=process.env.FORKLEARN_UPDATES_DIR||'',updateManifestUrls=null,allowLocalUpdateHttp=null,autoUpdateCheck=null,onRestartForUpdate=null,allowLocalZyxfHttp=false}={}) {
   if(process.platform==='darwin') {
     try {
@@ -306,7 +317,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
     }
     const engine=req.headers['x-forklearn-agent']
     if(req.headers.origin!=='http://'+host||(!Object.hasOwn(agents,engine)&&engine!=='api')) return json(403,{error:'请刷新 ForkLearn 页面'})
-    let raw=''
+    let raw='', rid=''
     try {
       if(req.url==='/api/material'){
         const tree=req.headers['x-forklearn-tree'],docId=req.headers['x-forklearn-doc'],ext=(req.headers['x-forklearn-ext']||'bin').toLowerCase()
@@ -414,7 +425,8 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
       }
       // Model requests leave a trace of their steps (no content), so a hang shows where it stopped.
       const traced=req.url==='/api/ask'||req.url==='/api/batch'
-      const rid=traced?randomUUID().slice(0,8):'', t0=Date.now()
+      rid=traced?randomUUID().slice(0,8):''
+      const t0=Date.now()
       if(traced) {
         trace('recv',{rid,route:req.url.slice(5),engine,auth:req.headers['x-forklearn-auth'],stream:req.headers['x-forklearn-stream']})
         res.on('close',()=>trace(res.writableEnded?'end':'aborted',{rid,status:res.statusCode,ms:Date.now()-t0}))
@@ -735,7 +747,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
         const emit=event=>{if(!res.destroyed&&!res.writableEnded) res.write(JSON.stringify(event)+'\n')}
         const controller=new AbortController()
         res.on('close',()=>{if(!res.writableEnded) controller.abort()})
-        const nonRetryableRe=/(?:401|403|invalid[_\s-]?api[_\s-]?key|API Key 无效|没有权限|没有访问权限|未配置 API Key|还没有为 .* 配置 API Key|助手未登录|登录授权失效|没有找到对应的本机助手|批量项参数无效|模型或思考强度无效|不支持 API Key|工具操作需要授权|工具操作未获授权)/i
+        const nonRetryableRe=/(?:401|403|invalid[_\s-]?api[_\s-]?key|API Key 无效|没有权限|没有访问权限|未配置 API Key|还没有为 .* 配置 API Key|助手未登录|登录授权失效|登录已失效|订阅额度已用尽|拒绝了当前模型|超出 Codex|安全策略拦截|没有找到对应的本机助手|批量项参数无效|模型或思考强度无效|不支持 API Key|工具操作需要授权|工具操作未获授权)/i
         const throttleRe=/(?:429|rate[_\s-]?limit|too many requests|overloaded|502|503|504|529|ETIMEDOUT|timeout|temporarily unavailable|等待超时|频率受限|额度或频率受限)/i
         const executor=async({item,attempt,signal,onFirstToken,effectiveLimit})=>{
           const id=String(item?.id||'')
@@ -832,7 +844,9 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
             onFirstToken()
             if(signal.aborted||controller.signal.aborted) return 'cancelled'
             const msg=String(err?.message||err)
-            if(!err?.code&&!nonRetryableRe.test(msg)){
+            const transient=!err?.code&&!nonRetryableRe.test(msg)
+            trace('batch_err',{rid,engine:eng,transient:transient?1:0,err:sanitizeTraceErr(msg)})
+            if(transient){
               return {transient:true,shouldThrottle:throttleRe.test(msg),id,msg}
             }
             emit({id,type:'error',error:err?.code?'本地文件或助手不可用，请重试':msg})
@@ -908,6 +922,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
         if(!/^[a-zA-Z0-9-]{1,80}$/.test(scope||'')) return json(400,{error:'缺少会话范围'})
       }
       const studyTools=req.headers['x-forklearn-study-tools']==='1'
+      const ephemeral=req.headers['x-forklearn-ephemeral']==='1'
       const effectiveMode=studyTools&&mode==='all'?'read':mode
       const reqPriority=normalizePriority(req.headers['x-forklearn-priority'],PRIORITY.FOREGROUND)
       if((source||key)&&busy.has(source||key)) return json(409,{error:'本分支还在等待回答'})
@@ -930,7 +945,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
       const wantStream=req.headers['x-forklearn-stream']==='1'
       try {
         if(engine==='api'&&!wantStream) return json(200,await keys.ask(raw,key,controller.signal,null,stagedImages))
-        if(effectiveMode!=='chat'||wantStream) return await stream(engine,raw,key,controller,{mode:effectiveMode,cwd,scope,tune,source,validTree,studyTools,stagedImages,auth,onFirstToken,releaseSlot})
+        if(effectiveMode!=='chat'||wantStream) return await stream(engine,raw,key,controller,{mode:effectiveMode,cwd,scope,tune,source,validTree,studyTools,ephemeral,stagedImages,auth,onFirstToken,releaseSlot})
         if(directLlm&&auth==='key'&&!source) {
           const upstream=resolveDirectUpstream(engine)
           return json(200,await directLlm({
@@ -940,17 +955,18 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           }))
         }
         const native=source?await sessions.resume(engine,source):undefined
-        json(200,await run(engine,raw,key,controller.signal,native,source?{}:{...tune,...(validTree?{tree:validTree}:{}),...(stagedImages.length?{images:stagedImages}:{})}))
+        json(200,await run(engine,raw,key,controller.signal,native,source?{}:{...tune,...(ephemeral?{ephemeral:true}:{}),...(validTree?{tree:validTree}:{}),...(stagedImages.length?{images:stagedImages}:{})}))
       }
       finally {
         releaseSlot()
       }
     } catch(err) {
+      trace('ask_err',{rid,engine,err:sanitizeTraceErr(err?.message||err)})
       json(502,{error:err instanceof SyntaxError?'输入格式无效':err.code?'本地文件或助手不可用，请刷新重试':err.message})
     }
 
     // Tool runs (and X-ForkLearn-Stream=1 chat runs) answer as NDJSON so approval cards & live progress can appear while waiting.
-    async function stream(engine,raw,key,controller,{mode,cwd,scope,tune,source,validTree,studyTools,stagedImages=[],auth='account',onFirstToken=null,releaseSlot=null}) {
+    async function stream(engine,raw,key,controller,{mode,cwd,scope,tune,source,validTree,studyTools,ephemeral=false,stagedImages=[],auth='account',onFirstToken=null,releaseSlot=null}) {
       let fgTokenSeen=false
       const trackProgress=emitFn=>p=>{
         if(!fgTokenSeen&&((p?.tokens||0)>0||(p?.thinkTokens||0)>0||(p?.chars||0)>0||p?.delta)){
@@ -969,6 +985,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           onFirstToken?.()
           emit({type:'done',...data})
         } catch(err) {
+          trace('ask_err',{rid,engine,err:sanitizeTraceErr(err?.message||err)})
           emit({type:'error',error:err.code?'本地文件或助手不可用，请刷新重试':err.message})
         } finally {
           releaseSlot?.()
@@ -993,6 +1010,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           onFirstToken?.()
           emit({type:'done',...data})
         } catch(err) {
+          trace('ask_err',{rid,engine,err:sanitizeTraceErr(err?.message||err)})
           emit({type:'error',error:err.code?'本地文件或助手不可用，请刷新重试':err.message})
         } finally {
           releaseSlot?.()
@@ -1046,11 +1064,12 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           :undefined
         const runOpts=mode!=='chat'
           ?{...(native?{}:tune),mode,cwd,approve,onEvent:emit,onProgress:trackProgress(emit),...(studyTools?{allowedTools:'Read,Grep,Glob'}:{}),...(stagedImages.length?{images:stagedImages}:{})}
-          :{...(native?{}:{...tune,...(validTree?{tree:validTree}:{}),...(askTimeoutMs?{timeout:askTimeoutMs}:{})}),...(stagedImages.length?{images:stagedImages}:{}),onProgress:trackProgress(emit)}
+          :{...(native?{}:{...tune,...(ephemeral?{ephemeral:true}:{}),...(validTree?{tree:validTree}:{}),...(askTimeoutMs?{timeout:askTimeoutMs}:{})}),...(stagedImages.length?{images:stagedImages}:{}),onProgress:trackProgress(emit)}
         const data=await run(engine,raw,key,controller.signal,native,runOpts)
         onFirstToken?.()
         emit({type:'done',...data})
       } catch(err) {
+        trace('ask_err',{rid,engine,err:sanitizeTraceErr(err?.message||err)})
         emit({type:'error',error:err.code?'本地文件或助手不可用，请刷新重试':err.message})
       } finally {
         for(const id of [...mine]) approvals.get(id)?.settle('deny')

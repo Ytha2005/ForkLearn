@@ -3908,7 +3908,7 @@ function ensureProgressTicker() {
   },250)
 }
 
-const NON_RETRYABLE_UI_ERR=/(?:401|403|invalid[_\s-]?api[_\s-]?key|API Key 无效|没有权限|没有访问权限|未配置|还没有为 .* 配置|未登录|登录授权失效|没有找到对应的本机助手|需要授权|未获授权|无法识别原始会话|已存在)/i
+const NON_RETRYABLE_UI_ERR=/(?:401|403|invalid[_\s-]?api[_\s-]?key|API Key 无效|没有权限|没有访问权限|未配置|还没有为 .* 配置|未登录|登录授权失效|登录已失效|订阅额度已用尽|拒绝了当前模型|超出 Codex|安全策略拦截|没有找到对应的本机助手|需要授权|未获授权|无法识别原始会话|已存在)/i
 async function run(n,plan,engine) {
   const controller=new AbortController()
   pending.set(n,controller)
@@ -4238,7 +4238,7 @@ async function generateText(prompt,signal,{tree='',tools=false,mode='read',effor
   let lastAskErr=null
   for(let attempt=0;attempt<=2;attempt++) {
     try {
-      return await watchedAsk(engine,prompt,signal,{...((attempt===0||imgHdrs['X-ForkLearn-Tree'])&&tree?{'X-ForkLearn-Tree':tree}:{}),...imgHdrs,...tuneHdrs})
+      return await watchedAsk(engine,prompt,signal,{'X-ForkLearn-Ephemeral':'1',...((attempt===0||imgHdrs['X-ForkLearn-Tree'])&&tree?{'X-ForkLearn-Tree':tree}:{}),...imgHdrs,...tuneHdrs})
     } catch(err) {
       lastAskErr=err
       if(signal?.aborted||NON_RETRYABLE_UI_ERR.test(String(err?.message||''))||attempt>=2) break

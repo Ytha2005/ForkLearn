@@ -9636,7 +9636,7 @@ const Study=(()=>{
           const tCtl=new AbortController()
           const onAbort=()=>tCtl.abort()
           ctl.signal.addEventListener('abort',onAbort,{once:true})
-          const tTimer=setTimeout(()=>tCtl.abort(),35000)
+          const tTimer=setTimeout(()=>tCtl.abort(),65000)
           try{
             const rawTri=await generateText(L.docTriagePrompt(r.title,s.docs),tCtl.signal,{tree:r.id,effort:'off'})
             const items=L.parseDocTriage(rawTri,s.docs)
@@ -9695,7 +9695,7 @@ const Study=(()=>{
       try{
         await pool(mdNeedingSeg.map(mdDoc=>async()=>{
           await segmentMarkdownDocWithLLM(r,mdDoc,ctl.signal)
-        }),Math.min(4,mdNeedingSeg.length),ctl.signal)
+        }),directAskConcurrency(Math.min(4,mdNeedingSeg.length)),ctl.signal)
       }catch(e){if(ctl.signal.aborted){delete u.planning;s.paused=wasPaused;syncGlobalProgress(r);return}}
     }
     // Ignore background incremental OCR text updates in snapshot() so OCR never aborts a completed AI outline!
@@ -9886,6 +9886,7 @@ const Study=(()=>{
             onThrottle:info=>{if(info.direction==='down')step((info.reason&&info.reason.includes('负载')?info.reason+'，并发调至 '+info.effectiveLimit:'触发限流/超时，并发自动降至 '+info.effectiveLimit+' 重试中')+'（已完成 '+doneDocs+'/'+docs.length+'）')},
             onEachDone:(_id,ok)=>{if(ok){doneDocs++;step('已完成 '+doneDocs+'/'+docs.length+' 份主干资料规划'+estHint)}}
           })
+          let parsedOkCount=0, batchErrCount=0, firstBatchErr=''
           for(const fe of fastEntries){
             const hit=batchRes.get(fe.id)
             let parsedOk=null
@@ -9898,8 +9899,12 @@ const Study=(()=>{
                   parsedOk=L.inferSectionGroups(fe.doc.pages,checked.plan,fe.doc.name,fe.doc.toc)
                 }
               }catch{}
+            }else if(hit&&!hit.ok&&!hit.cancelled&&hit.error){
+              batchErrCount++
+              if(!firstBatchErr)firstBatchErr=String(hit.error)
             }
             if(parsedOk){
+              parsedOkCount++
               const fallbackGroup=L.cleanChapterGroupTitle(fe.doc.name)
               for(const sec of parsedOk)if(!sec.group)sec.group=fallbackGroup
               perDocPlans[fe.di]={doc:fe.doc,plan:parsedOk}
@@ -9907,6 +9912,9 @@ const Study=(()=>{
               if(hit?.ok)doneDocs=Math.max(0,doneDocs-1)
               fallbackIdxs.push(fe.di)
             }
+          }
+          if(parsedOkCount===0&&batchErrCount===fastEntries.length&&firstBatchErr){
+            throw Error(firstBatchErr)
           }
         }
         if(fallbackIdxs.length){
@@ -9920,7 +9928,7 @@ const Study=(()=>{
             doneDocs++
             step('已完成 '+doneDocs+'/'+docs.length+' 份主干课件规划')
             perDocPlans[di]={doc:d,plan:withGroups}
-          }),Math.min(conc,fallbackIdxs.length),ctl.signal)
+          }),directAskConcurrency(Math.min(conc,fallbackIdxs.length)),ctl.signal)
         }
         check()
         // Respect teacher's original chapter order: skip LLM reordering entirely when all spine files already
@@ -10053,7 +10061,7 @@ const Study=(()=>{
           const parsed=group.length===1?L.inferSectionGroups(group[0].pages,repairedAll,group[0].name,group[0].toc):repairedAll
           done++;progress()
           return {parsed,hints}
-        }),Math.min(getConcurrency(),8),ctl.signal)
+        }),directAskConcurrency(getConcurrency()),ctl.signal)
         check()
         u.typeHints=results.flatMap(x=>x.hints)
         const mapped=results.flatMap(x=>x.parsed).map(p=>L.remapSections({id:p.doc},s.sections,[p])[0])
@@ -10215,6 +10223,14 @@ const Study=(()=>{
   // Read one long document in batches (splitting a batch that comes back cut off), then merge.
   // Run tasks a few at a time: the local service takes at most four questions at once,
   // so outline planning keeps one slot free for the student's own questions.
+  // Cap direct /api/ask parallel fetch workers below Chromium's 6-connection per-origin HTTP/1.1 limit
+  // so queued fetches never starve past reachMs or falsely trigger "连不上本机的 ForkLearn 服务".
+  function directAskConcurrency(desired){
+    const eng=typeof resolveActiveEngine==='function'?resolveActiveEngine():(prefs.engine||'codex')
+    const cap=(eng==='codex'||eng==='claude'||eng==='agy')?3:4
+    const base=Number.isFinite(Number(desired))?Number(desired):getConcurrency()
+    return Math.max(1,Math.min(cap,Math.round(base)||1))
+  }
   async function pool(tasks,limit,signal){
     const results=new Array(tasks.length)
     let next=0
@@ -10265,7 +10281,7 @@ const Study=(()=>{
         }
       }
       let doneB=0
-      const ioConc=Math.max(1,Math.min(getConcurrency(),6))
+      const ioConc=directAskConcurrency(getConcurrency())
       step('正在分批通读扫描资料《'+d.name+'》全部 '+nonBlankPages.length+' 页（共 '+imgBatches.length+' 批）…')
       const batchPlans=await pool(imgBatches.map((b,bi)=>async()=>{
         const {images,descs}=await stageDocPagesNative(r,d,b.pages,{maxImages:12,maxSide:1024})
@@ -10322,7 +10338,7 @@ const Study=(()=>{
           if(parsed.length>=18&&total>=45&&(total/parsed.length)<5.0&&d.type==='课件'){
             try{
               const groups=L.planMergeGroups(parsed,24,d.pages)
-              const ioConc0=Math.max(1,Math.min(getConcurrency(),8))
+              const ioConc0=directAskConcurrency(getConcurrency())
               const merged0=await pool(groups.map((grp,gi)=>async()=>{
                 const gs=grp[0].start+1,ge=grp.at(-1).end+1
                 try{
@@ -10399,7 +10415,7 @@ const Study=(()=>{
       const fallbackTitle=String(d.pages[b.start-1]?.title||cleaned[b.start-1]?.[0]||d.name).replace(/\s+/g,' ').trim().slice(0,48)||('第 '+b.start+'–'+b.end+' 页')
       return [[{start:b.start-1,end:b.end-1,title:fallbackTitle,goal:'',concepts:''}]]
     }
-    const ioConc=Math.max(1,Math.min(getConcurrency(),8))
+    const ioConc=directAskConcurrency(getConcurrency())
     const plans=(await pool(batches.map((b,i)=>async()=>{const out=await read(b,i);finished++;progress();return out}),ioConc,signal)).flat()
     let combined=L.mergeBatchPlans(plans.sort((a,b)=>(a[0]?.start??0)-(b[0]?.start??0)),total)
     const isFragmentedSingleDeck=combined.length>=16&&total>=40&&(total/combined.length)<5.5&&!/\.(?:md|txt)$/i.test(d.name||'')

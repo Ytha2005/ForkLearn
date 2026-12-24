@@ -19,7 +19,7 @@ const spawnCmd=(bin,args,opts)=>{
 }
 const killTree=(child,sig)=>{
   if(!child||child.exitCode!==null||child.killed) return
-  if(isWin&&child.pid&&child._flShell) {
+  if(isWin&&child.pid) {
     try { spawn('taskkill',['/PID',String(child.pid),'/T','/F'],{stdio:'ignore',windowsHide:true}).unref() } catch {}
     return
   }
@@ -91,12 +91,90 @@ function tokenFloat(str) {
   return cjk*0.75+other*0.28
 }
 
+function sanitizeCodexDetail(raw,maxLen=160) {
+  let s=String(raw||'').replace(/\x1b\[[0-9;]*m/g,'')
+  s=s
+    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi,'Bearer [REDACTED]')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g,'sk-[REDACTED]')
+    .replace(/\b(?:AIza[A-Za-z0-9_-]{16,}|gh[pou]_[A-Za-z0-9]{16,})\b/g,'[REDACTED]')
+    .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|secret|password)\s*[:=]\s*["']?)[^\s"',;}{]+/gi,'$1[REDACTED]')
+    .replace(/[A-Za-z]:\\[^\s"'<>|]+/g,'[path]')
+    .replace(/\/(?:Users|home|var|tmp|opt|Applications|private)\/[^\s"'<>|]+/g,'[path]')
+  const lines=s.split(/\r?\n/).map(l=>l.trim()).filter(Boolean)
+  const picked=lines.length>1?(lines.find(l=>/(?:error|fail|denied|unauthoriz|invalid|limit|quota|timeout|connect|refused|401|403|400|429|5\d\d)/i.test(l))||lines[lines.length-1]):(lines[0]||'')
+  const clean=picked.replace(/\s+/g,' ').trim()
+  return clean.length>maxLen?(clean.slice(0,maxLen-1)+'…'):clean
+}
+
+function extractCodexErrorMeta(errObj) {
+  if(!errObj||typeof errObj!=='object') return {kind:'',httpStatus:null,message:'',details:''}
+  const info=errObj.codexErrorInfo
+  let kind='', httpStatus=null
+  if(typeof info==='string') {
+    kind=info
+  } else if(info&&typeof info==='object') {
+    const keys=Object.keys(info)
+    if(keys.length) {
+      kind=keys[0]
+      const inner=info[kind]
+      const st=Number(inner?.httpStatusCode??inner?.http_status_code)
+      if(Number.isFinite(st)&&st>0) httpStatus=st
+    }
+  }
+  const message=typeof errObj.message==='string'?errObj.message:''
+  const details=typeof errObj.additionalDetails==='string'?errObj.additionalDetails:''
+  return {kind,httpStatus,message,details}
+}
+
+function isImmediateAbortCodexError(errObj) {
+  const {kind,httpStatus,message}=extractCodexErrorMeta(errObj)
+  if(['unauthorized','usageLimitExceeded','sessionBudgetExceeded','contextWindowExceeded','badRequest','cyberPolicy'].includes(kind)) return true
+  if(httpStatus===401||httpStatus===403||httpStatus===400) return true
+  if(/(?:401|unauthorized|invalid[_\s-]?api[_\s-]?key|refresh_token_reused|token.*expired|usage limit|context.*(?:window|length)|unsupported.*model|model.*not.*found)/i.test(message)) return true
+  return false
+}
+
+function formatCodexError(errObj,{apiKey=false,stderrTail=''}={}) {
+  const {kind,httpStatus,message,details}=extractCodexErrorMeta(errObj)
+  const rawCombined=[message,details].filter(Boolean).join(' · ')
+  const shortDetail=sanitizeCodexDetail(rawCombined||stderrTail)
+
+  if(kind==='unauthorized'||httpStatus===401||httpStatus===403||/(?:unauthorized|invalid[_\s-]?api[_\s-]?key|refresh_token_reused|token.*expired|re-?login|authentication failed|\b401\b)/i.test(rawCombined)) {
+    if(apiKey) return 'API Key 无效或没有权限（401），请在来源菜单的「API Key」里检查'
+    return 'Codex 登录已失效或无权限（'+(httpStatus||401)+'），请在「设置 → Codex」或 Codex 客户端重新登录后重试'
+  }
+  if(kind==='usageLimitExceeded'||kind==='sessionBudgetExceeded'||/(?:usage limit|quota exceeded|weekly limit|5-?hour limit|billing|insufficient_quota)/i.test(rawCombined)) {
+    return 'Codex 订阅额度已用尽，请等待重置或切换 API Key / 其他助手'+(shortDetail?`（${shortDetail}）`:'')
+  }
+  if(httpStatus===429||/(?:rate[_\s-]?limit|too many requests|\b429\b|quota|limit)/i.test(rawCombined)) {
+    return 'Codex 额度或频率受限（429），请降低并发或稍后重试'+(shortDetail?`（${shortDetail}）`:'')
+  }
+  if(kind==='contextWindowExceeded'||/context.*(?:window|length|limit)|too many tokens/i.test(rawCombined)) {
+    return '本轮内容超出 Codex 模型上下文上限，请精简上下文或更换模型'
+  }
+  if(kind==='badRequest'||httpStatus===400||/(?:unsupported.*model|model.*not.*found|not supported.*chatgpt|invalid.*effort|bad[_\s-]?request)/i.test(rawCombined)) {
+    return 'Codex 拒绝了当前模型或参数请求（400）'+(shortDetail?`：${shortDetail}`:'，请在右下角切换模型后重试')
+  }
+  if(kind==='cyberPolicy') {
+    return '请求被 Codex 安全策略拦截，请调整表述后重试'
+  }
+  if(kind==='serverOverloaded'||kind==='internalServerError'||(httpStatus&&httpStatus>=500)) {
+    return 'Codex 服务端暂时繁忙或异常（'+(httpStatus||'5xx')+'），请稍后重试'
+  }
+  if(['httpConnectionFailed','responseStreamConnectionFailed','responseStreamDisconnected','responseTooManyFailedAttempts'].includes(kind)||/(?:connect|dns|tls|ssl|proxy|timeout|econn|network|stream disconnected|failed to send request)/i.test(rawCombined)) {
+    return '无法连接 Codex 服务（网络或代理异常）'+(shortDetail?`：${shortDetail}`:'，请检查代理或网络后重试')
+  }
+  if(shortDetail) return 'Codex 本轮未完成：'+shortDetail
+  return 'Codex 本轮未完成，请检查账号或网络'
+}
+
 function talk({prompt,images=[],id,cwd,signal,env,bin=codexPath(),sandbox='read-only',approvalPolicy='never',model,effort,apiKey,baseInstructions,ephemeral=false,configOverrides=[],timeout=300000,approve,onEvent=()=>{},onProgress=null}) {
   return new Promise((resolve,reject)=>{
     const cfgArgs=Array.isArray(configOverrides)&&configOverrides.length?configOverrides.flatMap(kv=>['-c',String(kv)]):[]
     const child=spawnCmd(bin,['app-server',...cfgArgs,'--stdio'],{cwd,env})
     const lines=createInterface({input:child.stdout})
     let finished=false,thread,turn,usage=null,thinkChars=0,thinkTokF=0,textTokF=0,streamText='',sentLen=0,lastProg=0,lastPhase='',lastChars=0
+    let lastTurnError=null, stderrTail=''
     const emitProg=(phase,force=false)=>{
       if(!onProgress) return
       const now=Date.now(),firstText=lastChars===0&&streamText.length>0
@@ -142,8 +220,14 @@ function talk({prompt,images=[],id,cwd,signal,env,bin=codexPath(),sandbox='read-
       else resolve({answer,id:ephemeral?undefined:thread,...(usage?{usage}:{})})
     }
     child.on('error',()=>finish('无法启动 Codex App Server'))
-    child.on('close',()=>finish('Codex App Server 意外退出'))
-    child.stderr.resume()
+    child.on('close',code=>{
+      if(finished) return
+      if(lastTurnError) return finish(formatCodexError(lastTurnError,{apiKey:!!apiKey,stderrTail}))
+      const tail=sanitizeCodexDetail(stderrTail)
+      finish(tail?`Codex App Server 意外退出（${code??'unknown'}）：${tail}`:'Codex App Server 意外退出')
+    })
+    child.stderr?.setEncoding?.('utf8')
+    child.stderr?.on('data',d=>{stderrTail=(stderrTail+String(d)).slice(-1200)})
     child.stdin.on('error',()=>finish('Codex 连接已断开'))
     if(signal?.aborted) return abort()
     signal?.addEventListener('abort',abort,{once:true})
@@ -170,11 +254,20 @@ function talk({prompt,images=[],id,cwd,signal,env,bin=codexPath(),sandbox='read-
       if(msg.error) {
         const detail=msg.error.message||''
         if(/rollout|not found|cannot resume/i.test(detail)) return finish('原线程缺少可恢复的记录。可在输入框上方切换到「仅在本页继续」。')
-        return finish('Codex 请求未完成（'+msg.error.code+'），请检查本机登录和版本')
+        const clean=sanitizeCodexDetail(detail)
+        if(/(?:unauthorized|401|not logged in|login required)/i.test(detail)) {
+          return finish(apiKey?'API Key 无效或没有权限（401），请在来源菜单的「API Key」里检查':'Codex 登录已失效或未登录，请在「设置 → Codex」或 Codex 客户端重新登录后重试')
+        }
+        return finish('Codex 请求未完成（'+msg.error.code+'）'+(clean?`：${clean}`:'，请检查本机登录和版本'))
       }
-      // An auth failure would otherwise be retried five times before the turn fails.
-      if(method==='error'&&p.error?.codexErrorInfo?.responseStreamDisconnected?.httpStatusCode===401)
-        return finish('API Key 无效或没有权限（401），请在来源菜单的「API Key」里检查')
+      // Capture upstream Codex error notifications and abort immediately on non-retriable failures
+      // (auth, quota exhausted, unsupported model, context limit) instead of letting CLI spin through 5 retries.
+      if(method==='error'&&p.error) {
+        lastTurnError=p.error
+        if(isImmediateAbortCodexError(p.error)) {
+          return finish(formatCodexError(p.error,{apiKey:!!apiKey,stderrTail}))
+        }
+      }
       if(msg.id===1&&apiKey) {
         send({method:'initialized',params:{}})
         return rpc(9,'account/login/start',{type:'apiKey',apiKey})
@@ -232,7 +325,7 @@ function talk({prompt,images=[],id,cwd,signal,env,bin=codexPath(),sandbox='read-
               cached_tokens:Number(u.cachedInputTokens??u.cached_tokens??u.input_tokens_details?.cached_tokens)||0
             }
           }
-          if(p.turn.status!=='completed') return finish(/quota|limit|429/i.test(p.turn.error?.message||'')?'Codex 额度或频率受限':'Codex 本轮未完成，请检查账号或网络')
+          if(p.turn.status!=='completed') return finish(formatCodexError(p.turn.error||lastTurnError,{apiKey:!!apiKey,stderrTail}))
           finish()
         }
       }
@@ -266,4 +359,4 @@ function models({bin=codexPath(),env}={}) {
     child.stdin.write(JSON.stringify({id:1,method:'initialize',params:{clientInfo:{name:'forklearn',title:'ForkLearn',version:'0.3.0'},capabilities:{experimentalApi:true}}})+'\n')
   })
 }
-module.exports={talk,models,threads,items,uuid,codexPath,findWinCodexDesktop}
+module.exports={talk,models,threads,items,uuid,codexPath,findWinCodexDesktop,formatCodexError,sanitizeCodexDetail}

@@ -6,6 +6,7 @@
 // Falls back cleanly to direct fetch if no proxy is active or if a stale local proxy refuses connection.
 const http=require('node:http')
 const https=require('node:https')
+const net=require('node:net')
 const tls=require('node:tls')
 const zlib=require('node:zlib')
 const {Readable}=require('node:stream')
@@ -140,6 +141,7 @@ function parseMacScutilOutput(text='') {
 }
 
 let sysProxyCache={at:0,data:null}
+let proxyProbeCache=new Map()
 function readSystemProxy(platform=process.platform,run=execFileSync) {
   const now=Date.now()
   if(sysProxyCache.data&&now-sysProxyCache.at<4000) return sysProxyCache.data
@@ -442,13 +444,91 @@ async function proxyFetch(input,init={},opts={}) {
   throw Error('重定向次数过多')
 }
 
+function mergeNoProxy(existing='',extras=[]) {
+  const seen=new Set()
+  const out=[]
+  for(const raw of ['127.0.0.1','localhost','::1',...parseNoProxyList(existing),...(Array.isArray(extras)?extras:parseNoProxyList(extras))]) {
+    const s=String(raw||'').trim()
+    if(!s||s==='*'||s.toLowerCase()==='<local>') continue
+    const key=s.toLowerCase()
+    if(seen.has(key)) continue
+    seen.add(key)
+    out.push(key)
+  }
+  return out.join(',')
+}
+
+function probeTcpReachable(host,port,timeoutMs=250) {
+  const cacheKey=`${host}:${port}`
+  const now=Date.now()
+  const cached=proxyProbeCache.get(cacheKey)
+  if(cached&&now-cached.at<8000) return Promise.resolve(cached.ok)
+  return new Promise(resolve=>{
+    let settled=false
+    const done=ok=>{
+      if(settled) return
+      settled=true
+      proxyProbeCache.set(cacheKey,{at:Date.now(),ok})
+      if(proxyProbeCache.size>32) proxyProbeCache.delete(proxyProbeCache.keys().next().value)
+      try{sock.destroy()}catch{}
+      resolve(ok)
+    }
+    let sock
+    try {
+      sock=net.createConnection({host,port})
+      sock.setTimeout(timeoutMs)
+      sock.once('connect',()=>done(true))
+      sock.once('timeout',()=>done(false))
+      sock.once('error',()=>done(false))
+      sock.unref?.()
+    } catch {
+      done(false)
+    }
+  })
+}
+
+async function resolveCliProxyEnv(baseEnv=process.env,{platform=process.platform,readSys=readSystemProxy,probe=probeTcpReachable}={}) {
+  const src=baseEnv||{}
+  const hasExplicit=!!(
+    normalizeProxyUrl(src.HTTPS_PROXY||src.https_proxy||'')||
+    normalizeProxyUrl(src.HTTP_PROXY||src.http_proxy||'')||
+    String(src.ALL_PROXY||src.all_proxy||'').trim()
+  )
+  if(hasExplicit) {
+    const noProxy=mergeNoProxy(src.NO_PROXY||src.no_proxy||'')
+    return {...src,NO_PROXY:noProxy,no_proxy:noProxy}
+  }
+  const sys=readSys(platform)
+  const httpsUrl=sys?.httpsProxy||sys?.httpProxy||''
+  const httpUrl=sys?.httpProxy||sys?.httpsProxy||''
+  if(!httpsUrl&&!httpUrl) return src
+  let probeUrl
+  try { probeUrl=new URL(httpsUrl||httpUrl) } catch { return src }
+  const port=Number(probeUrl.port)||(probeUrl.protocol==='https:'?443:80)
+  const reachable=await probe(probeUrl.hostname,port,250)
+  if(!reachable) return src
+  const noProxy=mergeNoProxy(src.NO_PROXY||src.no_proxy||'',sys?.noProxy||[])
+  return {
+    ...src,
+    HTTPS_PROXY:httpsUrl,
+    https_proxy:httpsUrl,
+    HTTP_PROXY:httpUrl,
+    http_proxy:httpUrl,
+    NO_PROXY:noProxy,
+    no_proxy:noProxy
+  }
+}
+
 function resetProxyCache() {
   sysProxyCache={at:0,data:null}
+  proxyProbeCache.clear()
 }
 
 module.exports={
   proxyFetch,
   resolveProxyForUrl,
+  resolveCliProxyEnv,
+  mergeNoProxy,
   parseWinProxyServer,
   parseWinRegOutput,
   parseMacScutilOutput,
