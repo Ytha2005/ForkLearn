@@ -365,3 +365,47 @@ test('extract-changelog 精准提取各版本发布说明与简短摘要',()=>{
   const s101=extractShortSummary('1.0.1')
   assert.ok(s101.includes('修复弹窗'))
 })
+
+test('新完整安装包通知（latestShellVersion）在热更已最新但底层壳较旧时返回 mode=shell',async()=>{
+  const manifest={
+    version:'1.0.6',
+    minShellVersion:'1.0.0',
+    latestShellVersion:'1.0.6',
+    shellNotes:'新版完整安装包已修复 Windows 4818 系统保留端口冲突。',
+    notes:'增量更新摘要',
+    patch:{size:1234,sha256:'a'.repeat(64),urls:['https://cnb.cool/Ytha2005/ForkLearn/-/releases/download/v1.0.6/p.flpatch']}
+  }
+  const mockFetch=async()=>({ok:true,status:200,json:async()=>manifest})
+
+  // Case 1: User already hot-patched to 1.0.6 on shell 1.0.0 -> gets mode='shell' installer notice!
+  const shellRes=await checkForHotUpdate({
+    currentVersion:'1.0.6',
+    shellVersion:'1.0.0',
+    manifestUrls:['https://forklearn.ythqwq.xyz/update.json'],
+    fetchImpl:mockFetch
+  })
+  assert.equal(shellRes.available,true)
+  assert.equal(shellRes.mode,'shell')
+  assert.equal(shellRes.latestVersion,'1.0.6')
+  assert.match(shellRes.notes,/4818/)
+
+  // Case 2: User installed full 1.0.6 shell -> up to date (mode='none')!
+  const noneRes=await checkForHotUpdate({
+    currentVersion:'1.0.6',
+    shellVersion:'1.0.6',
+    manifestUrls:['https://forklearn.ythqwq.xyz/update.json'],
+    fetchImpl:mockFetch
+  })
+  assert.equal(noneRes.available,false)
+  assert.equal(noneRes.mode,'none')
+
+  // Case 3: User on older 1.0.5 -> prioritizes fast hot-patch first (mode='hot')!
+  const hotRes=await checkForHotUpdate({
+    currentVersion:'1.0.5',
+    shellVersion:'1.0.0',
+    manifestUrls:['https://forklearn.ythqwq.xyz/update.json'],
+    fetchImpl:mockFetch
+  })
+  assert.equal(hotRes.available,true)
+  assert.equal(hotRes.mode,'hot')
+})

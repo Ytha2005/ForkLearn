@@ -6708,8 +6708,99 @@ export function stripStrayLectureAnnotations(raw=''){
   }).join('\n')
 }
 
+export function buildVisualCachePromptHint(count=1){
+  if(!(count>0))return ''
+  return '\n【图示文字缓存（系统自动剥离，用户不可见）】回答正文写完后，请在最末尾另起一行附加简洁的图示速记块，将上方附图中的核心结构、箭头流向、关键数值与公式符号转成纯文字以便后续出题与答疑复用（每张附图 1 行，每行 ≤ 120 字，严格按 `图1: …` 编号；若某张仅装饰无实质信息可略过）：\n<<<FIGCACHE\n图1: …\nFIGCACHE>>>'
+}
+
+export function stripVisualCacheForStream(text=''){
+  let s=String(text||'')
+  if(!s)return ''
+  s=s.replace(/\r?\n?<<<FIGCACHE[\s\S]*?(?:FIGCACHE>>>|$)/gi,'')
+  s=s.replace(/\r?\n?<{2,3}(?:F(?:I(?:G(?:C(?:A(?:C(?:H(?:E)?)?)?)?)?)?)?)?\s*$/i,'')
+  return s.trimEnd()
+}
+
+const VISUAL_CACHE_TRIVIAL_RE=/^(?:无|无图|无实质图示|仅装饰|纯装饰|略|略过|none|n\/a|-)+[。.]*$/i
+
+export function parseAndStripVisualCache(rawText='',visualTargets=[]){
+  const raw=String(rawText||'')
+  const entries=[]
+  const seen=new Set()
+  const targets=Array.isArray(visualTargets)?visualTargets:[]
+  const blockRe=/\r?\n?<<<FIGCACHE([\s\S]*?)(?:FIGCACHE>>>|$)/gi
+  let match
+  while((match=blockRe.exec(raw))!==null){
+    const body=String(match[1]||'')
+    for(const rawLine of body.split(/\r?\n/)){
+      const line=rawLine.replace(/^\s*[-*•]\s*/,'').trim()
+      if(!line)continue
+      const m=line.match(/^(?:图\s*|F|Fig(?:ure)?\.?\s*)?(\d{1,2})\s*[:：\-—.]\s*(.+)$/i)
+      if(!m)continue
+      const idx=Number(m[1])-1
+      const target=targets[idx]
+      if(!target||!target.doc||!Number.isInteger(target.i))continue
+      const cleanedDesc=m[2].replace(/\s+/g,' ').trim().slice(0,260)
+      if(cleanedDesc.length<12||VISUAL_CACHE_TRIVIAL_RE.test(cleanedDesc))continue
+      const k=target.doc+':'+target.i
+      if(seen.has(k))continue
+      seen.add(k)
+      entries.push({doc:target.doc,i:target.i,text:cleanedDesc,source:'vision'})
+    }
+  }
+  const cleanedText=raw.replace(blockRe,'').replace(/\n{3,}/g,'\n\n').trim()
+  return {cleanedText,entries}
+}
+
+export function extractFallbackVisualSummary(cleanedText='',refNo=0,{isSinglePage=false}={}){
+  const src=String(cleanedText||'').trim()
+  if(src.length<36)return ''
+  const stripMd=s=>String(s||'')
+    .replace(/```[\s\S]*?```/g,' ')
+    .replace(/\{\{(?:visual|mermaid|gantt|plot|circuit|wave|bitfield|chem|refimg):[\s\S]*?\}\}/gi,' ')
+    .replace(/\[([^\]]+)\]\(#ref-\d+\)/g,'$1')
+    .replace(/[*_`#>]+/g,' ')
+    .replace(/\s+/g,' ')
+    .trim()
+  if(isSinglePage){
+    const lines=src.split(/\r?\n/).map(l=>stripMd(l)).filter(l=>l.length>=16)
+    const joined=lines.slice(0,3).join('；').slice(0,220)
+    return joined.length>=24?joined:''
+  }
+  if(refNo>0){
+    const token='(#ref-'+refNo+')'
+    const at=src.indexOf(token)
+    if(at>=0){
+      const lo=Math.max(0,src.lastIndexOf('\n',at))
+      let hi=src.indexOf('\n\n',at)
+      if(hi<0||hi-lo>420)hi=Math.min(src.length,lo+360)
+      const snippet=stripMd(src.slice(lo,hi)).slice(0,220)
+      if(snippet.length>=24)return snippet
+    }
+  }
+  return ''
+}
+
+export function formatCachedVisualNotes(entries=[]){
+  if(!Array.isArray(entries)||!entries.length)return ''
+  const lines=[]
+  const seen=new Set()
+  for(const e of entries){
+    if(!e)continue
+    const text=String(e.text||'').replace(/\s+/g,' ').trim().slice(0,260)
+    if(text.length<12)continue
+    const key=(e.key||e.label||'')+':'+text.slice(0,40)
+    if(seen.has(key))continue
+    seen.add(key)
+    lines.push(`- ${e.label||'页面图示'}：${text}`)
+    if(lines.length>=12)break
+  }
+  if(!lines.length)return ''
+  return '\n【已缓存的页面原图内容速记（此前已由视觉模型识别，无需重复传图）】\n'+lines.join('\n')
+}
+
 export function validateLectureOutput(rawText='',section={}, {depth='score',pageSpan=1}={}){
-  let cleaned=String(rawText||'').trim()
+  let cleaned=parseAndStripVisualCache(rawText).cleanedText
   if(!cleaned)return {ok:false,truncated:false,reason:'返回内容为空',cleaned:''}
   // Convert any stray duplicate full-slide Markdown image back into a clean clickable inline link
   cleaned=cleaned.replace(/!\[([^\]]*?)\]\((#ref-\d+)\)/g,(_,alt,href)=>{

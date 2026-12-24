@@ -109,6 +109,7 @@ function start(attempt=0) {
         FORKLEARN_ACTIVE_ROOT:target.root,
         FORKLEARN_SHELL_VERSION:shellVersion,
         FORKLEARN_UPDATES_DIR:updatesDir,
+        FORKLEARN_AUTO_UPDATE_UI:(!smoke&&(app.isPackaged||Boolean(process.env.FORKLEARN_UPDATE_URL))&&process.env.FORKLEARN_DISABLE_AUTO_CHECK!=='1')?'1':'0',
         NODE_PATH:nodePath
       }
     })
@@ -239,55 +240,9 @@ function menu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
-function setupHotUpdater() {
-  if(smoke||(!app.isPackaged&&!process.env.FORKLEARN_UPDATE_URL)||process.env.FORKLEARN_DISABLE_AUTO_CHECK==='1') return
-  const envUrl=String(process.env.FORKLEARN_UPDATE_URL||'').trim()
-  const manifestUrls=envUrl?envUrl.split(',').map(s=>s.trim()).filter(Boolean):DEFAULT_MANIFEST_URLS
-  const allowLocalHttp=Boolean(envUrl)
-  setTimeout(async()=>{
-    try{
-      if(quitting||!win||win.isDestroyed()) return
-      const info=await checkForHotUpdate({
-        currentVersion:activeTarget.version,
-        shellVersion,
-        updatesDir,
-        manifestUrls,
-        fetchImpl:proxyFetch,
-        allowLocalHttp
-      })
-      if(!info.available||quitting||!win||win.isDestroyed()) return
-      if(info.mode==='hot') {
-        const mb=info.size?`（增量补丁仅 ${(info.size/1024/1024).toFixed(1)} MB）`:''
-        const notesTxt=String(info.notes||'').trim()
-        const thanks=/感谢/.test(notesTxt)?'':'感谢各位小伙伴的反馈和建议！\n\n'
-        const res=await dialog.showMessageBox(win,{
-          type:'info',
-          title:'发现 ForkLearn 新版本',
-          message:`发现新版本 v${info.latestVersion} ${mb}`,
-          detail:thanks+(notesTxt?notesTxt+'\n\n':'')+'支持秒级增量更新，无需重新下载完整安装包。',
-          buttons:['立即更新并重启','稍后'],
-          defaultId:0
-        })
-        if(res.response===0) {
-          await downloadAndInstallHotUpdate({checkResult:info,updatesDir,shellVersion,fetchImpl:proxyFetch,allowLocalHttp})
-          relaunchForUpdate()
-        }
-      } else if(info.mode==='full') {
-        const notesTxt=String(info.notes||'').trim()
-        const thanks=/感谢/.test(notesTxt)?'':'感谢各位小伙伴的反馈和建议！\n\n'
-        const res=await dialog.showMessageBox(win,{
-          type:'info',
-          title:'发现 ForkLearn 重要更新',
-          message:`有可用新版本 v${info.latestVersion}`,
-          detail:thanks+(notesTxt?notesTxt+'\n\n':'')+(info.reason||'该版本包含底层引擎升级，请前往官网下载最新安装包。'),
-          buttons:['前往官网下载','稍后'],
-          defaultId:0
-        })
-        if(res.response===0&&info.fullDownloadUrl) external(info.fullDownloadUrl)
-      }
-    } catch {}
-  },12000)
-}
+// In-app update modal (web/app.js) now handles 1.5s startup check, periodic background checks,
+// hot-patch apply/relaunch, and full-installer notices without interrupting with duplicate OS popups.
+function setupHotUpdater() {}
 
 function open() {
   let bounds={width:1340,height:850}

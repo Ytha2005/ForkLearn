@@ -497,9 +497,11 @@ function main(){
   const updateJsonPath=join(releaseDir,'update.json')
   if(existsSync(updateJsonPath)){
     const curManifest=JSON.parse(readFileSync(updateJsonPath,'utf8'))
+    const hasFullInstallers=!patchOnly&&artifacts.items.some(i=>i.name===artifacts.macFile||i.name===artifacts.winFile)
     const nextManifest=buildUpdatedManifest(curManifest,{
       version,patchFile:artifacts.patchFile,mirrorUrls:combinedMirrorUrls,includeGithub:!patchOnly
     })
+    if(hasFullInstallers&&!nextManifest.latestShellVersion) nextManifest.latestShellVersion=version
     if(!dryRun){
       writeFileSync(updateJsonPath,JSON.stringify(nextManifest,null,2)+'\n')
       const upItem=artifacts.items.find(i=>i.name==='update.json')

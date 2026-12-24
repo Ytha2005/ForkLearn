@@ -57,19 +57,23 @@ function notice(text,undo) {
 let modalSeq=0
 function modal(title,items,ok,submit,danger=false) {
   if(typeof closePopover==='function') closePopover()
+  if(activeUpdateModalKey) activeUpdateModalKey=''
   const seq=++modalSeq
   dialog.dataset.seq=String(seq)
   $('dialog h2').textContent=title
   const error=el('div','error')
   error.hidden=true
   $('#body').replaceChildren(...items,error)
-  $('dialog footer').hidden=!ok
+  const foot=$('dialog footer')
+  if(foot){foot.hidden=!ok;foot.style.display=''}
   const okBtn=$('#ok')
   okBtn.hidden=!ok
   okBtn.style.display=''
   okBtn.textContent=ok||''
   okBtn.disabled=false
   okBtn.classList.toggle('danger',danger)
+  const cancelBtn=$('dialog footer [data-act="cancel"]')
+  if(cancelBtn){cancelBtn.hidden=false;cancelBtn.disabled=false;cancelBtn.style.display='';cancelBtn.textContent='取消'}
   $('#modal').onsubmit=e=>{
     e.preventDefault()
     if(!ok||typeof submit!=='function') return
@@ -78,13 +82,30 @@ function modal(title,items,ok,submit,danger=false) {
     } catch(err){error.textContent=err.message;error.hidden=false}
   }
   if(!dialog.open) dialog.showModal()
+  $('#body').scrollTop=0
   $('#body input:not([type=file]),#body textarea')?.focus()
 }
-dialog?.addEventListener('close',()=>{
+function onDialogClosed() {
+  // Guard against queued async 'close' events firing AFTER a new modal has already opened synchronously!
+  if(dialog.open) return
   if(typeof closePopover==='function') closePopover()
+  const foot=$('dialog footer')
+  if(foot){foot.hidden=false;foot.style.display=''}
   const okBtn=$('#ok')
   if(okBtn){okBtn.hidden=false;okBtn.disabled=false;okBtn.style.display=''}
-})
+  const cancelBtn=$('dialog footer [data-act="cancel"]')
+  if(cancelBtn){cancelBtn.hidden=false;cancelBtn.disabled=false;cancelBtn.style.display='';cancelBtn.textContent='取消'}
+  if(activeUpdateModalKey){
+    dismissedUpdateKeys.add(activeUpdateModalKey)
+    activeUpdateModalKey=''
+  }
+  if(queuedUpdateModal){
+    const next=queuedUpdateModal
+    queuedUpdateModal=null
+    setTimeout(()=>{if(!dialog.open) openUpdateModal(next)},250)
+  }
+}
+dialog?.addEventListener('close',onDialogClosed)
 function copy(text) {
   navigator.clipboard?.writeText(text).then(()=>notice('已复制')).catch(()=>notice('请手动复制选中的文本'))
 }
@@ -237,14 +258,15 @@ function pagesFingerprint(d) {
   if(!Array.isArray(pgs)) return ''
   const hit=docFpCache.get(d)
   if(hit&&hit.pagesRef===pgs&&hit.len===pgs.length) return hit.sig
-  let chars=0, stars=0, ocr=0
+  let chars=0, stars=0, ocr=0, vTxt=0
   for(let i=0;i<pgs.length;i++) {
     const p=pgs[i]
     chars+=(p?.text?.length||0)
+    vTxt+=(p?.visualText?.length||0)
     if(p?.starred) stars++
     if(p?.ocr||p?.edited) ocr++
   }
-  const sig=pgs.length+':'+chars+':'+stars+':'+ocr
+  const sig=pgs.length+':'+chars+':'+stars+':'+ocr+(vTxt?':v'+vTxt:'')
   docFpCache.set(d,{pagesRef:pgs,len:pgs.length,sig})
   return sig
 }
@@ -494,6 +516,135 @@ async function init() {
   if(!local&&center&&chain(center)[0].link) sync(chain(center)[0],false)
   save()
   maybeShowOnboarding()
+  startAutoUpdatePoller()
+}
+
+// Per-launch update modal state (kept in memory only: if dismissed with「稍后」, re-prompts on next app launch!)
+const dismissedUpdateKeys=new Set()
+let activeUpdateModalKey='', queuedUpdateModal=null, autoUpdateStarted=false, lastAutoUpdateCheckAt=0, autoUpdateInFlight=false
+function splitUpdateNotes(rawNotes) {
+  const lines=String(rawNotes||'').replace(/\r\n/g,'\n').split('\n').map(s=>s.trim()).filter(Boolean)
+  let thanks='感谢各位小伙伴的反馈和建议！'
+  const rest=[]
+  for(const line of lines) {
+    if(rest.length===0&&/^感谢.*反馈/.test(line)) {thanks=line;continue}
+    rest.push(line)
+  }
+  return {thanks,body:rest.join('\n')}
+}
+function openUpdateModal(r) {
+  if(!r?.available) return
+  const key=`${r.mode}:${r.latestVersion}`
+  if(dismissedUpdateKeys.has(key)) return
+  if(dialog.open) {
+    if(activeUpdateModalKey!==key) queuedUpdateModal=r
+    return
+  }
+  const isHot=r.mode==='hot'&&r.canHotUpdate
+  const isShell=r.mode==='shell'
+  const {thanks,body}=splitUpdateNotes(r.notes)
+  const verPill=isHot
+    ? (r.size?`增量更新 · ${(r.size/1024/1024).toFixed(1)} MB`:'秒级增量更新')
+    : (isShell?'新完整安装包':'重要版本更新')
+  const fromVer=isShell?(r.shellVersion||r.currentVersion):r.currentVersion
+  const head=el('div','updateModalHead',
+    el('span','updateVerBadge',`v${fromVer} → v${r.latestVersion}`),
+    el('span','updateTypePill',verPill)
+  )
+  const thanksCard=el('div','updateThanksCard',thanks)
+  const items=[head,thanksCard]
+  if(body) {
+    const noteLines=body.split(/[；;\n]+/).map(s=>s.trim()).filter(Boolean)
+    if(noteLines.length>1) {
+      const ul=el('ul','updateNotesList')
+      for(const line of noteLines) ul.append(el('li','',line))
+      items.push(ul)
+    } else {
+      items.push(el('p','updateNotesText',body))
+    }
+  }
+  const subHint=isHot
+    ? '支持秒级增量更新，无需重新下载完整安装包；如暂不更新，下次启动将再次提醒。'
+    : (r.reason||'新版完整安装包已上线，请前往官网下载覆盖安装（个人课程数据与笔记保留不动）。')
+  items.push(el('p','updateSubHint',subHint))
+  const progressLine=el('div','updateModalStatus','')
+  progressLine.hidden=true
+  items.push(progressLine)
+
+  const title=isHot
+    ? `发现新版本 v${r.latestVersion}`
+    : (isShell?`新完整安装包 v${r.latestVersion} 已发布`:`发现重要更新 v${r.latestVersion}`)
+  const okLabel=isHot?'立即更新并重启':'前往官网下载'
+  const wrap=el('div','updateModalCard',...items)
+  let updateSeq=''
+  modal(title,[wrap],okLabel,()=>{
+    if(!isHot) {
+      dismissedUpdateKeys.add(key)
+      activeUpdateModalKey=''
+      window.open(r.fullDownloadUrl||'https://forklearn.ythqwq.xyz/#download','_blank','noopener')
+      return true
+    }
+    const okBtn=$('#ok'), cancelBtn=$('dialog footer [data-act="cancel"]')
+    if(okBtn) {okBtn.disabled=true;okBtn.textContent='正在下载更新…'}
+    if(cancelBtn) cancelBtn.disabled=true
+    progressLine.hidden=false
+    progressLine.className='updateModalStatus'
+    progressLine.textContent=`正在下载并校验 v${r.latestVersion} 增量补丁…`
+    api('update/apply','api',JSON.stringify({restart:true})).then(done=>{
+      if(!dialog.open||dialog.dataset.seq!==updateSeq) return
+      progressLine.textContent=done.restarting
+        ? `v${done.version} 已就绪，正在重启生效…`
+        : `v${done.version} 已安装，下次重启生效。`
+      if(!done.restarting) {
+        if(cancelBtn) {cancelBtn.disabled=false;cancelBtn.textContent='关闭'}
+        if(okBtn) okBtn.hidden=true
+      }
+    }).catch(err=>{
+      if(!dialog.open||dialog.dataset.seq!==updateSeq) return
+      progressLine.className='updateModalStatus isError'
+      progressLine.textContent=err?.message||'增量更新失败，请稍后重试'
+      if(okBtn) {okBtn.disabled=false;okBtn.textContent='重试更新'}
+      if(cancelBtn) cancelBtn.disabled=false
+    })
+    return false
+  })
+  updateSeq=dialog.dataset.seq
+  activeUpdateModalKey=key
+  const cancelBtn=$('dialog footer [data-act="cancel"]')
+  if(cancelBtn) cancelBtn.textContent='稍后'
+}
+async function runAutoUpdateCheck() {
+  if(local||autoUpdateInFlight) return
+  autoUpdateInFlight=true
+  lastAutoUpdateCheckAt=Date.now()
+  try {
+    const r=await api('update/check','api','{}')
+    if(r?.available) openUpdateModal(r)
+  } catch {}
+  finally { autoUpdateInFlight=false }
+}
+function startAutoUpdatePoller() {
+  if(local||autoUpdateStarted) return
+  autoUpdateStarted=true
+  api('update/status','api','{}').then(st=>{
+    if(!st?.autoCheck) return
+    // Fast 1.5s startup check so available updates appear promptly after first paint.
+    setTimeout(()=>{runAutoUpdateCheck()},1500)
+    // Lightweight periodic check every ~30 min (+ 0–2 min jitter) while visible, plus foreground refocus (>10 min).
+    const scheduleNext=()=>{
+      const delay=30*60*1000+Math.floor(Math.random()*120000)
+      setTimeout(()=>{
+        if(document.visibilityState==='visible') runAutoUpdateCheck()
+        scheduleNext()
+      },delay)
+    }
+    scheduleNext()
+    document.addEventListener('visibilitychange',()=>{
+      if(document.visibilityState==='visible'&&Date.now()-lastAutoUpdateCheckAt>10*60*1000) {
+        runAutoUpdateCheck()
+      }
+    })
+  }).catch(()=>{})
 }
 
 function highlightTokensFrag(text,tokens) {
@@ -2023,7 +2174,7 @@ async function explainUnclear(n,u) {
   if(root.study) {
     Study.prepare(root,target,q,plan,false)
     if(Study.stageContextImages) await Study.stageContextImages(root,target,q,plan).catch(()=>{})
-    Object.assign(target.messages.at(-1),{studyPrompt:plan.prompt,refs:plan.refs,...(plan.images?.length?{images:plan.images}:{})})
+    Object.assign(target.messages.at(-1),{studyPrompt:plan.prompt,refs:plan.refs,...(plan.images?.length?{images:plan.images}:{}),...(plan.visualTargets?.length?{visualTargets:plan.visualTargets}:{})})
   }
   if(plan.kind==='blocked') return notice(plan.reason)
   n.unclear=n.unclear.filter(x=>x!==u)
@@ -3027,6 +3178,14 @@ function aboutPage() {
           }
         },'primary')
         applyWrap.replaceChildren(applyBtn)
+      } else if(r.mode==='shell') {
+        const {thanks,body}=splitUpdateNotes(r.notes)
+        updateMsg.textContent=`新完整安装包 v${r.latestVersion} 已发布 · ${thanks}${body?' '+body.replace(/\s*\n+\s*/g,' '):''}`
+        const dlLink=el('a','aboutLink','前往官网下载安装包 ↗')
+        dlLink.href=r.fullDownloadUrl||'https://forklearn.ythqwq.xyz/#download'
+        dlLink.target='_blank'
+        dlLink.rel='noopener'
+        applyWrap.replaceChildren(dlLink)
       } else {
         const notesTxt=String(r.notes||'').trim()
         const thanks=/感谢/.test(notesTxt)?'':'感谢各位小伙伴的反馈和建议！'
@@ -3413,7 +3572,7 @@ async function dispatchFollowUpItem(n,item) {
     if(engine!=='manual'&&Study.stageContextImages) {
       await Study.stageContextImages(root,n,item.text,plan).catch(()=>{})
     }
-    Object.assign(n.messages.at(-1),{refs:plan.refs,task:plan.task,studyPrompt:plan.prompt,...(plan.images?.length?{images:plan.images}:{})})
+    Object.assign(n.messages.at(-1),{refs:plan.refs,task:plan.task,studyPrompt:plan.prompt,...(plan.images?.length?{images:plan.images}:{}),...(plan.visualTargets?.length?{visualTargets:plan.visualTargets}:{})})
     if(n.chapter) Study.clearFocusAsk?.(root)
   }
   n.preferred=engine
@@ -3634,7 +3793,7 @@ function composer(n) {
       if(engine!=='manual'&&Study.stageContextImages) {
         await Study.stageContextImages(root,target,q,plan).catch(()=>{})
       }
-      Object.assign(target.messages.at(-1),{refs:plan.refs,task:plan.task,studyPrompt:plan.prompt,...(plan.images?.length?{images:plan.images}:{})})
+      Object.assign(target.messages.at(-1),{refs:plan.refs,task:plan.task,studyPrompt:plan.prompt,...(plan.images?.length?{images:plan.images}:{}),...(plan.visualTargets?.length?{visualTargets:plan.visualTargets}:{})})
       if(n?.chapter) Study.clearFocusAsk?.(root)
     }
     target.preferred=engine
@@ -3676,7 +3835,9 @@ function retry(n) {
     n.preferred=mode.value
     run(n,retryPlan,mode.value)
   })
+  const retrySeq=dialog.dataset.seq
   fresh.onchange=mode.onchange=()=>{
+    if(!dialog.open||dialog.dataset.seq!==retrySeq) return
     const p=plan()
     where.hidden=p.kind!=='blocked'
     where.classList.add('blocked')
@@ -3844,14 +4005,15 @@ async function run(n,plan,engine) {
 }
 // Study actions ("讲这一节" and the like) send at once: the short line shows in the node,
 // the full prompt with source excerpts goes to the assistant the student picked last.
-function generate(target,{display,prompt,refs=[],images=[],task='',open=true,useTools=false,fresh=false,defaultEffort='',targetCount=0}) {
+function generate(target,{display,prompt,refs=[],images=[],visualTargets=[],task='',open=true,useTools=false,fresh=false,defaultEffort='',targetCount=0}) {
   if(pending.has(target)) {notice('请等本轮回答结束');return false}
   // The source picked last in any composer, so a click uses what the student just chose.
   const engine=local?'manual':prefs.engine||preferred(target)
   if(engine==='api'&&!apiConfig) {settings('keys');return false}
   if(!nodes.includes(target)) nodes.push(target)
   const imgList=Array.isArray(images)&&images.length?images.slice():[]
-  target.messages.push(Object.assign(F.message('user',display),{refs,task,studyPrompt:prompt,...(imgList.length?{images:imgList}:{}),...(targetCount>0?{targetCount}:{})}))
+  const vTargets=Array.isArray(visualTargets)&&visualTargets.length?visualTargets.slice():[]
+  target.messages.push(Object.assign(F.message('user',display),{refs,task,studyPrompt:prompt,...(imgList.length?{images:imgList}:{}),...(vTargets.length?{visualTargets:vTargets}:{}),...(targetCount>0?{targetCount}:{})}))
   const root=chain(target)[0]
   const plan=F.route(target,engine,display,{workspace:workspaceOf(target),fresh,...(root?.study?{tools:!!useTools,readOnly:!!useTools}:{})})
   if(plan.kind==='blocked') {target.error=plan.reason;open?openNode(target,true):render();save();return false}
@@ -4341,7 +4503,8 @@ function drawActivity(n,box=document.getElementById('activity-'+n.id)) {
       const stick=sc?(sc.scrollHeight-sc.scrollTop-sc.clientHeight<160):false
       ui.renderedText=st.text
       ui.lastRenderAt=Date.now()
-      ui.sBody.replaceChildren(window.renderStudy({text:st.text}))
+      const visibleStreamText=window.StudyLib?.stripVisualCacheForStream?window.StudyLib.stripVisualCacheForStream(st.text):st.text
+      ui.sBody.replaceChildren(window.renderStudy({text:visibleStreamText}))
       appendStreamCursor(ui.sBody)
       if(stick&&sc) sc.scrollTop=sc.scrollHeight
     }
@@ -5831,7 +5994,7 @@ const actions={
   theme:()=>{window.ForkLearnUX?.toggleThemeQuick?.();syncThemeButton()},
   outline:()=>{if(!center)return;outlineOpen=!outlineOpen;render()},
   map:()=>{view=view==='map'?'read':'map';if(view==='map'&&active())mapSel=lastKey(active());render()},
-  cancel:()=>dialog.close(),
+  cancel:()=>{dialog.close();onDialogClosed()},
   nav:()=>document.body.classList.toggle(matchMedia('(max-width:1080px)').matches?'showNav':'collapsed'),
   branch:()=>begin(selection.n,selection.a),
   fold:()=>{

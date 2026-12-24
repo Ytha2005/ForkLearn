@@ -21,6 +21,8 @@ if(!skipBuild){
 const pkg=JSON.parse(readFileSync(join(root,'package.json'),'utf8'))
 const version=argVal('--version')||pkg.version||'1.0.0'
 const minShellVersion=argVal('--min-shell')||'1.0.0'
+const latestShellVersion=argVal('--latest-shell')||''
+const shellNotes=argVal('--shell-notes')||''
 const summary=argVal('--notes')||extractShortSummary(version)||`ForkLearn v${version}`
 const notes=argVal('--notes')||(/感谢/.test(summary)?summary:`感谢各位小伙伴的反馈和建议！\n${summary}`)
 const outDir=argVal('--out')||join(root,'release','v'+version)
@@ -45,6 +47,8 @@ writeFileSync(patchPath,packed.buffer)
 const manifest={
   version,
   minShellVersion,
+  ...(latestShellVersion?{latestShellVersion}:{}),
+  ...(shellNotes?{shellNotes}:{}),
   publishedAt:new Date().toISOString().slice(0,10),
   notes,
   patch:{

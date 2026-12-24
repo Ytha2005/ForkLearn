@@ -287,7 +287,7 @@ test('modal() 严格重置共享 #ok 按钮显隐与提交守卫，防止「导�
   assert.match(modalBlock,/okBtn\.hidden=!ok/,'modal() 必须重置 #ok.hidden')
   assert.match(modalBlock,/okBtn\.disabled=false/,'modal() 必须重置 #ok.disabled')
   assert.match(modalBlock,/typeof submit!=='function'/,'无 submit 回调的弹窗回车不得抛错')
-  assert.match(modalBlock,/addEventListener\('close'[\s\S]*okBtn\.hidden=false/,'dialog 关闭后必须兜底恢复 #ok 可见')
+  assert.match(modalBlock,/okBtn\.hidden=false[\s\S]*addEventListener\('close',onDialogClosed\)|addEventListener\('close'[\s\S]*okBtn\.hidden=false/,'dialog 关闭后必须兜底恢复 #ok 可见')
 
   const studySrc=fs.readFileSync(join(__dirname,'../web/study.js'),'utf8')
   const syncBlock=studySrc.slice(studySrc.indexOf('const syncFooter=()=>{'),studySrc.indexOf('const drawTab=()=>{'))

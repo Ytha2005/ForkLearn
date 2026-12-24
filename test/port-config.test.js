@@ -137,11 +137,14 @@ test('server.js 端口冲突时输出结构化 listen-error 码，且补丁/更�
 
   const mainSrc=fs.readFileSync(join(__dirname,'../desktop/main.js'),'utf8')
   assert.match(mainSrc,/startWithPortRecovery/,'desktop/main.js 应支持端口冲突交互恢复与持久化')
-  assert.match(mainSrc,/感谢各位小伙伴的反馈和建议/,'desktop/main.js 更新弹窗应包含致谢文案')
+  assert.match(mainSrc,/FORKLEARN_AUTO_UPDATE_UI/,'desktop/main.js 应向服务端传递自动更新弹窗开关')
 
   const appSrc=fs.readFileSync(join(__dirname,'../web/app.js'),'utf8')
-  assert.match(appSrc,/感谢各位小伙伴的反馈和建议/,'设置页检查更新提示应包含致谢文案')
-  assert.match(appSrc,/addEventListener\('close'[\s\S]*closePopover/,'关闭弹窗时应自动收起内部弹出的模型选择器')
+  assert.match(appSrc,/感谢各位小伙伴的反馈和建议/,'更新弹窗与设置页检查更新应包含致谢文案')
+  assert.match(appSrc,/function openUpdateModal\(/,'web/app.js 应内置统一更新弹窗')
+  assert.match(appSrc,/function startAutoUpdatePoller\(/,'web/app.js 应内置启动 1.5s 快检与定时轮询')
+  assert.match(appSrc,/dismissedUpdateKeys/,'更新弹窗稍后状态应仅存内存，下次启动再次弹出')
+  assert.match(appSrc,/function onDialogClosed\(\)[\s\S]*closePopover[\s\S]*addEventListener\('close',onDialogClosed\)/,'关闭弹窗时应同步及异步兜底收起内部弹出的模型选择器')
 
   const studySrc=fs.readFileSync(join(__dirname,'../web/study.js'),'utf8')
   const createBlock=studySrc.slice(studySrc.indexOf('function create(){'),studySrc.indexOf('function welcome(){'))

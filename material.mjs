@@ -842,20 +842,43 @@ export function classifyPdfPageVisuals(pages,visuals,pageTextBoxes=null){
       }
     }
     if(page.scan)continue
-    const tBoxes=Array.isArray(pageTextBoxes)?pageTextBoxes[i]:[]
+    const hasRealTextBoxes=Array.isArray(pageTextBoxes)
+    const tBoxes=hasRealTextBoxes?pageTextBoxes[i]:[]
     const figBoxes=clusterFigureBoxes(contentImages,contentVectors,contentWires,tBoxes)
     if(figBoxes.length)page.figBoxes=figBoxes
+    const hasVecItems=Array.isArray(v.vectorItems)&&v.vectorItems.length>0
+    const cCurves=hasVecItems?contentVectors.reduce((s,vc)=>s+(vc.curves||0),0):(v.vectorCurves||0)
+    const cDiags=hasVecItems?contentVectors.reduce((s,vc)=>s+(vc.diags||0),0):(v.diagonalSegments||0)
+    const cPaths=hasVecItems?contentVectors.length:(v.vectorPaths||0)
+    const cBoxes=hasVecItems?contentVectors.filter(vc=>(vc.area||0)>=0.0025&&(vc.area||0)<=0.65).length:(v.vectorBoxes||0)
+    const cArea=hasVecItems
+      ?(contentVectors.length
+        ?Math.max(0,(Math.max(...contentVectors.map(vc=>vc.x1??0))-Math.min(...contentVectors.map(vc=>vc.x0??1)))*
+                    (Math.max(...contentVectors.map(vc=>vc.y1??0))-Math.min(...contentVectors.map(vc=>vc.y0??1))))
+        :0)
+      :(v.vectorArea||0)
+    const figBoxArea=figBoxes.reduce((s,b)=>s+Math.max(0,((b.x1??0)-(b.x0??0))*((b.y1??0)-(b.y0??0))),0)
+    if(figBoxArea>0||contentTotal>0){
+      page.figArea=Math.round(Math.min(1,Math.max(figBoxArea,contentTotal))*1000)/1000
+    }
     const hasCaption=CAPTION_FIG_RE.test(page.text||'')
-    const hasBitmapDiagram=
-      (contentMax>=0.035&&contentMax<0.96)||
-      (contentTotal>=0.06&&contentImages.length>=2)||
-      (contentMax>=0.96&&bodyLen>=50&&!(n>=5&&contentImages.length===0))
-    const hasVectorDiagram=
-      (v.vectorCurves>=2&&v.vectorArea>=0.015)||
-      (v.diagonalSegments>=2&&v.vectorArea>=0.015)||
-      (v.vectorBoxes>=4&&v.vectorArea>=0.04)||
-      (v.vectorPaths>=8&&v.vectorArea>=0.025)
-    const hasCaptionBackedVisual=hasCaption&&(contentTotal>=0.015||v.vectorPaths>=3||v.vectorCurves>=1||v.diagonalSegments>=1)
+    const denseTextNoBoxes=hasRealTextBoxes&&figBoxes.length===0&&effectiveTextLen>=160&&!hasCaption
+    const hasBitmapDiagram=denseTextNoBoxes
+      ?(contentMax>=0.08&&contentMax<0.96)
+      :(
+        (contentMax>=0.035&&contentMax<0.96)||
+        (contentTotal>=0.06&&contentImages.length>=2)||
+        (contentMax>=0.96&&bodyLen>=50&&!(n>=5&&contentImages.length===0))
+      )
+    const hasVectorDiagram=denseTextNoBoxes
+      ?((cCurves>=4&&cArea>=0.03)||(cDiags>=4&&cArea>=0.03)||(cBoxes>=6&&cArea>=0.06))
+      :(
+        (cCurves>=2&&cArea>=0.015)||
+        (cDiags>=2&&cArea>=0.015)||
+        (cBoxes>=4&&cArea>=0.04)||
+        (cPaths>=8&&cArea>=0.025)
+      )
+    const hasCaptionBackedVisual=hasCaption&&(contentTotal>=0.015||cPaths>=3||cCurves>=1||cDiags>=1)
     if(hasBitmapDiagram||hasVectorDiagram||hasCaptionBackedVisual||figBoxes.length>0){
       page.figure=true
       if(hasVectorDiagram&&!hasBitmapDiagram)page.vectorFigure=true
@@ -875,6 +898,146 @@ export function classifyPdfPageVisuals(pages,visuals,pageTextBoxes=null){
     }
   }
   return pages
+}
+
+const EXPLICIT_FIG_CUE_RE=/(?:如图(?:所示)?|见(?:右|左|下|上)图|如(?:下|上|右|左)图|图\s*\d+(?:\.\d+)*\s*(?:所示|中|为|给出)|(?:电路|波形|频谱|逻辑|框|原理|结构|时序|状态转换?|卡诺|相量|特性曲线|示意图)\s*(?:如图|见图|如下所示|如上所示)|(?:as\s+shown\s+in|see|refer\s+to)\s+(?:the\s+)?fig(?:ure)?\.?\s*\d*)/i
+const MATH_SYM_RE=/[∫∬∮∑∏√∂∇∞±×÷≤≥≠≈≡∈∉⊂⊆∪∩∀∃⇒⇔→←↑↓∧∨¬⊕⊗]/g
+const SHORT_MATH_LINE_RE=/^[A-Za-z0-9α-ωΑ-ΩπλμσθηφψΩ+\-*/=^_()[\]{}|.,·×÷±≤≥≠≈∫∑∏√∂∇∞]{1,4}$/
+
+export function hasExplicitFigureCue(text=''){
+  return EXPLICIT_FIG_CUE_RE.test(String(text||''))
+}
+
+// Detects digital PDF pages whose extracted text layer likely dropped inline formula images,
+// vertical fractions, matrices, or Symbol/MathType PUA glyphs so vision can still inspect them.
+export function hasBrokenMathOrFormulaRisk(text=''){
+  const raw=String(text||'')
+  if(!raw.trim())return false
+  let puaOrBad=0
+  for(const ch of raw){
+    const c=ch.codePointAt(0)
+    if(c===0xFFFD||(c>=0xF020&&c<=0xF0FF)||(c>=0xE000&&c<=0xF8FF))puaOrBad++
+  }
+  if(puaOrBad>=2)return true
+  const lines=raw.split(/\r?\n/).map(l=>l.trim()).filter(Boolean)
+  let shortMathLines=0
+  for(const l of lines){
+    if(SHORT_MATH_LINE_RE.test(l)&&!/^\d{1,3}[.)、]?$/.test(l)&&!/^[A-Ha-h][.)、]?$/.test(l))shortMathLines++
+  }
+  if(lines.length>=8&&shortMathLines>=6&&(shortMathLines/lines.length)>=0.28)return true
+  const danglingEq=(raw.match(/[=≈≤≥≠→⇒]\s*(?:\r?\n|$|[，。；,;])/g)||[]).length
+  if(danglingEq>=3)return true
+  const mathSyms=(raw.match(MATH_SYM_RE)||[]).length
+  if(mathSyms>=2&&(shortMathLines>=3||danglingEq>=1))return true
+  return false
+}
+
+// Unified vision-necessity gate across exam extraction, lectures, quizzes, and Q&A:
+// - Necessary: scans/OCR/broken CMap, sparse-text (<100 chars) visual slides, substantive figBoxes,
+//   broken/dropped math formulas, embedded Office images, or explicit figure cues.
+// - Unnecessary: clean text-complete digital pages (including pure-text exam pages & decorated PPT text slides)
+//   and pages already cached to text via `page.visualText` (when reused across downstream steps).
+export function assessPageVisionNeed(docObj,page,{task='teach',isExam=false,subject='stem',rawText='',allowCachedText=true,forceFresh=false,hiResRetry=false}={}){
+  if(!docObj||!page||docObj.missing||page.blank){
+    return {need:false,priority:0,reason:'empty_or_missing',canUseVisualCache:false,formulaRisk:false}
+  }
+  const txt=String(rawText||page.text||'').trim()
+  const compactTxt=txt.replace(/\s+/g,'')
+  const cleanLen=compactTxt.length
+  let cjkCount=0
+  for(const ch of compactTxt){
+    const c=ch.codePointAt(0)
+    if((c>=0x3400&&c<=0x9FFF)||(c>=0xF900&&c<=0xFAFF))cjkCount++
+  }
+  // CJK characters carry ~1.6x information density vs Latin chars (so a 90-char Chinese bullet slide is text-complete, not "sparse").
+  const infoLen=Math.round(cjkCount*1.6+(cleanLen-cjkCount))
+  const isExamTask=task==='exam'||isExam
+  const isScanOrOcr=Boolean(page.scan||page.garbled||page.ocr)
+  const figCue=hasExplicitFigureCue(txt)
+  const rawScanNeedsImg=Boolean(page.rawScan&&(!page.visionParsed||(figCue&&!/\[图示[：:][^\]\n]{24,}\]/.test(txt))))
+  const hasEmbeddedImgs=Array.isArray(page.images)&&page.images.length>0
+  const figBoxes=Array.isArray(page.figBoxes)?page.figBoxes:[]
+  const figBoxArea=figBoxes.reduce((s,b)=>s+Math.max(0,((b.x1??0)-(b.x0??0))*((b.y1??0)-(b.y0??0))),0)
+  const maxBoxArea=figBoxes.reduce((m,b)=>Math.max(m,Math.max(0,((b.x1??0)-(b.x0??0))*((b.y1??0)-(b.y0??0)))),0)
+  const hasBitmapBox=figBoxes.some(b=>b.kind==='bitmap'||b.kind==='ink')
+  const formulaRisk=hasBrokenMathOrFormulaRisk(txt)
+  const cachedVisual=String(page.visualText||'').trim()
+  const hasCachedVisual=cachedVisual.length>=24
+
+  if(isExamTask&&hiResRetry&&docObj.visual){
+    return {need:true,priority:95,reason:'exam_hires_retry',canUseVisualCache:false,formulaRisk}
+  }
+
+  // Reuse cached visual-to-text summary across subsequent steps (quizzes, Q&A, grading, variants, cram) at ~80 text tokens instead of ~1,500 vision tokens.
+  if(allowCachedText&&!forceFresh&&hasCachedVisual&&!isExamTask&&task!=='figure'){
+    return {need:false,priority:0,reason:'cached_visual_text',canUseVisualCache:true,formulaRisk}
+  }
+
+  // 1) Scan / photo / OCR / broken CMap / near-empty text -> ALWAYS need vision
+  if(docObj.visual&&(isScanOrOcr||rawScanNeedsImg||cleanLen<30)){
+    return {need:true,priority:100,reason:'scan_or_empty',canUseVisualCache:false,formulaRisk}
+  }
+  // 2) Non-visual Office doc with embedded images
+  if(hasEmbeddedImgs){
+    return {need:true,priority:85,reason:'office_embedded',canUseVisualCache:false,formulaRisk}
+  }
+  if(!docObj.visual){
+    return {need:false,priority:0,reason:'non_visual_doc',canUseVisualCache:false,formulaRisk}
+  }
+
+  // 3) Past exam extraction: pure clean-text digital PDF pages do NOT need 1440px full-page images
+  if(isExamTask){
+    if(figBoxes.length>0)return {need:true,priority:88,reason:'exam_figbox',canUseVisualCache:false,formulaRisk}
+    if(figCue)return {need:true,priority:84,reason:'exam_fig_cue',canUseVisualCache:false,formulaRisk}
+    if(formulaRisk)return {need:true,priority:80,reason:'exam_formula_risk',canUseVisualCache:false,formulaRisk:true}
+    if(infoLen<100)return {need:true,priority:82,reason:'exam_sparse_text',canUseVisualCache:false,formulaRisk}
+    if(page.figure&&((page.figArea||0)>=0.06||infoLen<220)){
+      return {need:true,priority:74,reason:'exam_legacy_figure',canUseVisualCache:false,formulaRisk}
+    }
+    return {need:false,priority:0,reason:'clean_text_exam',canUseVisualCache:false,formulaRisk:false}
+  }
+
+  // 4) Sparse text (< 100 info units) visual slide: pure diagram / architecture / formula derivation
+  if(infoLen<100&&(page.figure||figBoxes.length>0||formulaRisk||figCue)){
+    return {need:true,priority:90,reason:'sparse_visual',canUseVisualCache:false,formulaRisk}
+  }
+
+  // 5) Substantive figure boxes (`figBoxes`)
+  const isSubstantiveFigBox=figBoxes.length>0&&(
+    hasBitmapBox||
+    figBoxArea>=0.045||
+    maxBoxArea>=0.03||
+    (figBoxes.length>=2&&figBoxArea>=0.025)||
+    (figCue&&figBoxArea>=0.015)||
+    infoLen<180
+  )
+  if(isSubstantiveFigBox){
+    if((subject==='humanities'||subject==='law')&&infoLen>=160&&!figCue&&figBoxArea<0.08&&!hasBitmapBox){
+      return {need:false,priority:0,reason:'humanities_minor_vector',canUseVisualCache:false,formulaRisk}
+    }
+    const bonus=(page.starred?10:0)+(hasBitmapBox?6:0)+(figCue?5:0)+Math.min(10,Math.round(figBoxArea*30))
+    return {need:true,priority:72+bonus,reason:'figbox_diagram',canUseVisualCache:false,formulaRisk}
+  }
+
+  // 6) Broken / dropped math formula page
+  if(formulaRisk&&(page.figure||infoLen<260)){
+    return {need:true,priority:76,reason:'formula_risk',canUseVisualCache:false,formulaRisk:true}
+  }
+
+  // 7) Explicit figure reference on a flagged figure slide
+  if(figCue&&page.figure){
+    return {need:true,priority:74,reason:'fig_cue',canUseVisualCache:false,formulaRisk}
+  }
+
+  // 8) Legacy `page.figure` without `figBoxes` (e.g. previously imported PDF):
+  // Skip dense text slides (>=140 info units) lacking substantive figure area so decorative slides never waste vision tokens.
+  if(page.figure&&infoLen<140){
+    return {need:true,priority:68,reason:'short_figure_page',canUseVisualCache:false,formulaRisk}
+  }
+  if(page.figure&&(page.figArea||0)>=0.12&&subject!=='humanities'&&subject!=='law'&&task==='teach'){
+    return {need:true,priority:64,reason:'large_figure_area',canUseVisualCache:false,formulaRisk}
+  }
+  return {need:false,priority:0,reason:'clean_text_sufficient',canUseVisualCache:false,formulaRisk}
 }
 
 const EN_COMMON=new Set('the,of,and,to,in,is,for,that,with,as,on,by,at,from,or,be,are,this,it,an,we,can,not,which,have,has,was,were,will,would,one,two,all,each,more,used,using,data,system,time,page,chapter,section,figure,table,example,note,let,if,then,else,when,where,what,how,into,than,between,also,may,such,only,other,some,first,second,number,set,value,function,process,memory,network,algorithm,bit,byte,layer,packet,protocol,host,server,client,address,message,file,state,model,learning,tree,node,search,input,output'.split(','))

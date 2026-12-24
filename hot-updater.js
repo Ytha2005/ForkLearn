@@ -355,6 +355,8 @@ async function checkForHotUpdate({currentVersion,shellVersion,updatesDir,manifes
   const {manifest,sourceUrl}=await fetchManifest({manifestUrls,fetchImpl,allowLocalHttp,timeoutMs})
   const latest=String(manifest.version)
   const minShell=String(manifest.minShellVersion||'1.0.0')
+  const latestShell=parseSemver(manifest.latestShellVersion)?String(manifest.latestShellVersion):''
+  const shellNotes=String(manifest.shellNotes||'').trim()
   const fullDownloadUrl=isSafeRemoteUrl(manifest.fullDownloadUrl,{allowLocalHttp})?manifest.fullDownloadUrl:DEFAULT_FULL_DOWNLOAD_URL
   const base={
     ok:true,
@@ -362,12 +364,24 @@ async function checkForHotUpdate({currentVersion,shellVersion,updatesDir,manifes
     shellVersion,
     latestVersion:latest,
     minShellVersion:minShell,
+    latestShellVersion:latestShell,
+    shellNotes,
     notes:String(manifest.notes||''),
     publishedAt:String(manifest.publishedAt||''),
     fullDownloadUrl,
     sourceUrl
   }
   if(compareSemver(latest,currentVersion)<=0){
+    if(latestShell&&compareSemver(latestShell,shellVersion)>0){
+      return {
+        ...base,
+        available:true,
+        mode:'shell',
+        latestVersion:latestShell,
+        notes:shellNotes||base.notes,
+        reason:'新版完整安装包已发布，包含底层运行环境与启动体验改进，建议前往官网下载更新。'
+      }
+    }
     return {...base,available:false,mode:'none'}
   }
   if(updatesDir){

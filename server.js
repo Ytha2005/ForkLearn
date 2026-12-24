@@ -73,7 +73,7 @@ function computeConcurrencyCaps(sys=readSystemStats()) {
   return {cpus,totalMemGB,freeMemGB,load1,loadRatio,underPressure,cliRecommended,cliHardCap,apiRecommended,apiHardCap}
 }
 
-function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{approvalTimeout=300000,batchCooldownMs=2000,fgGraceMs=180,fgWarmHoldMs=null,trace=()=>{},creds=credentials(null,proxyFetch),workspaces=join(dataDir,'workspaces'),backupDir=dataDir,system=readSystemStats,models=(e,extra)=>listModels(e,undefined,undefined,undefined,undefined,undefined,extra),directLlm=(run===runCLI?runDirectLLM:null),directFetch=proxyFetch,builtinOfficeRenderer=null,appVersion=APP_VERSION,shellVersion=SHELL_VERSION,baseRoot=BASE_ROOT,updatesDir=process.env.FORKLEARN_UPDATES_DIR||'',updateManifestUrls=null,onRestartForUpdate=null,allowLocalZyxfHttp=false}={}) {
+function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{approvalTimeout=300000,batchCooldownMs=2000,fgGraceMs=180,fgWarmHoldMs=null,trace=()=>{},creds=credentials(null,proxyFetch),workspaces=join(dataDir,'workspaces'),backupDir=dataDir,system=readSystemStats,models=(e,extra)=>listModels(e,undefined,undefined,undefined,undefined,undefined,extra),directLlm=(run===runCLI?runDirectLLM:null),directFetch=proxyFetch,builtinOfficeRenderer=null,appVersion=APP_VERSION,shellVersion=SHELL_VERSION,baseRoot=BASE_ROOT,updatesDir=process.env.FORKLEARN_UPDATES_DIR||'',updateManifestUrls=null,allowLocalUpdateHttp=null,autoUpdateCheck=null,onRestartForUpdate=null,allowLocalZyxfHttp=false}={}) {
   if(process.platform==='darwin') {
     try {
       mkdirSync(workspaces,{recursive:true})
@@ -96,7 +96,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
     const envUrl=String(process.env.FORKLEARN_UPDATE_URL||'').trim()
     return envUrl?envUrl.split(',').map(s=>s.trim()).filter(Boolean):DEFAULT_MANIFEST_URLS
   }
-  const allowLocalUpdateHttp=()=>Boolean(updateManifestUrls||process.env.FORKLEARN_UPDATE_URL)
+  const allowLocalUpdate=()=>typeof allowLocalUpdateHttp==='boolean'?allowLocalUpdateHttp:Boolean(updateManifestUrls||process.env.FORKLEARN_UPDATE_URL)
   const bridgeToken=randomUUID()+'-'+randomUUID()
   let serverRef=null
   const resolveDirectUpstream=eng=>{
@@ -582,6 +582,14 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
       }
       if(engine==='api'&&req.url==='/api/update/status') {
         const st=updatesDir?readUpdateState(updatesDir):null
+        const autoCheck=(()=>{
+          if(typeof autoUpdateCheck==='boolean') return autoUpdateCheck
+          if(process.env.FORKLEARN_DISABLE_AUTO_CHECK==='1') return false
+          if(process.env.FORKLEARN_AUTO_UPDATE_UI==='0') return false
+          if(process.env.FORKLEARN_AUTO_UPDATE_UI==='1') return true
+          if(process.env.FORKLEARN_UPDATE_URL) return true
+          return Boolean(updatesDir)&&/[\\/]resources[\\/]app(?:[\\/]|$)/i.test(String(baseRoot||''))
+        })()
         return json(200,{
           ok:true,
           version:appVersion,
@@ -589,6 +597,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           isHotPatched,
           canHotUpdate:Boolean(updatesDir),
           canRestart:typeof onRestartForUpdate==='function',
+          autoCheck,
           pendingVersion:st?.pendingVersion||''
         })
       }
@@ -599,7 +608,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           updatesDir,
           manifestUrls:resolvedManifestUrls(),
           fetchImpl:directFetch,
-          allowLocalHttp:allowLocalUpdateHttp()
+          allowLocalHttp:allowLocalUpdate()
         })
         lastUpdateCheck=resObj
         return json(200,{
@@ -609,6 +618,8 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           currentVersion:resObj.currentVersion,
           shellVersion:resObj.shellVersion,
           latestVersion:resObj.latestVersion,
+          latestShellVersion:resObj.latestShellVersion||'',
+          shellNotes:resObj.shellNotes||'',
           notes:resObj.notes,
           publishedAt:resObj.publishedAt,
           size:resObj.size||0,
@@ -629,7 +640,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
             updatesDir,
             manifestUrls:resolvedManifestUrls(),
             fetchImpl:directFetch,
-            allowLocalHttp:allowLocalUpdateHttp()
+            allowLocalHttp:allowLocalUpdate()
           })
         if(!checkObj.available||checkObj.mode!=='hot') {
           return json(400,{error:checkObj.reason||'当前暂无可安装的增量更新'})
@@ -639,7 +650,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           updatesDir,
           shellVersion,
           fetchImpl:directFetch,
-          allowLocalHttp:allowLocalUpdateHttp()
+          allowLocalHttp:allowLocalUpdate()
         })
         const shouldRestart=bodyObj.restart!==false&&typeof onRestartForUpdate==='function'
         json(200,{ok:true,version:installed.version,fileCount:installed.fileCount,size:installed.size,restarting:shouldRestart})
