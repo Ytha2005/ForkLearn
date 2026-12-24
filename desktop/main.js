@@ -10,14 +10,18 @@ const {existsSync,readFileSync,writeFileSync}=require('node:fs')
 
 const smoke=process.argv.includes('--smoke')
 const envPort=Number(process.env.FORKLEARN_PORT||0)
-// Fixed port: the page's saved trees live in the origin's IndexedDB, so the port must not change.
-const port=envPort>1024&&envPort<65535?envPort:(smoke?14818:4818)
-const origin=`http://127.0.0.1:${port}`
 const baseRoot=existsSync(join(__dirname,'server.js'))?__dirname:join(__dirname,'..')
 const shellVersion=(()=>{try{return JSON.parse(readFileSync(join(baseRoot,'package.json'),'utf8')).version||'1.0.0'}catch{return '1.0.0'}})()
 const {initDesktopVaultKey}=require(join(baseRoot,'vault.js'))
 const {renderOfficeToPdfInElectron}=require(join(baseRoot,'office-pdf.js'))
 const proxyFetch=existsSync(join(baseRoot,'proxy-fetch.js'))?require(join(baseRoot,'proxy-fetch.js')).proxyFetch:fetch
+const {
+  resolveInitialPort,
+  writeSavedPort,
+  classifyListenError,
+  findAvailablePort,
+  buildPortConflictGuidance
+}=require(join(baseRoot,'port-config.js'))
 const {
   DEFAULT_MANIFEST_URLS,
   prepareBootTarget,
@@ -32,6 +36,12 @@ if(process.env.FORKLEARN_APP_DATA) app.setPath('appData',process.env.FORKLEARN_A
 // Keep Chromium's profile apart from ForkLearn's own data folder.
 app.setPath('userData',join(app.getPath('appData'),'ForkLearn','shell'))
 const updatesDir=process.env.FORKLEARN_UPDATES_DIR||join(app.getPath('appData'),'ForkLearn','updates')
+const portConfigFile=()=>join(app.getPath('userData'),'port.json')
+// Fixed per-install port: saved trees live in the origin's IndexedDB, so once chosen the port persists in port.json.
+const initialPort=resolveInitialPort({envPort,configPath:portConfigFile(),smoke})
+let port=initialPort.port
+let portSource=initialPort.source
+const currentOrigin=()=>`http://127.0.0.1:${port}`
 
 let server=null, win=null, quitting=false, serverRestarts=0, vaultKeyHex='', renderRecoverTimes=[]
 let pageReady=false
@@ -133,8 +143,11 @@ function start(attempt=0) {
     server.stderr.on('data',d=>{log=(log+d).slice(-2000)})
     server.on('exit',()=>{
       if(quitting) return
-      const addrBusy=/EADDRINUSE/.test(log)
-      const why=addrBusy?`端口 ${port} 已被占用，请先退出旧版 ForkLearn。`:'本地服务已退出。'+(log?'\n\n'+log.trim().split('\n').slice(-6).join('\n'):'')
+      const listenErr=classifyListenError(log,port)
+      const addrBusy=listenErr.isPortError
+      const why=addrBusy
+        ? buildPortConflictGuidance({kind:listenErr.kind,port,fromEnv:portSource==='env'}).message
+        : '本地服务已退出。'+(log?'\n\n'+log.trim().split('\n').slice(-6).join('\n'):'')
       if(!ready) {
         // Automatic same-launch rollback: if a newly applied hot-update crashes before listening,
         // quarantine it and immediately boot from the previous healthy version / built-in shell.
@@ -143,7 +156,9 @@ function start(attempt=0) {
           activeTarget={...fb,shellVersion,rolledBackFrom:target.version}
           return start(attempt+1).then(ok,bad)
         }
-        return bad(new Error(why))
+        const err=new Error(why)
+        if(addrBusy) err.portConflict=listenErr
+        return bad(err)
       }
       if(!smoke&&!addrBusy&&serverRestarts<3) {
         serverRestarts++
@@ -158,11 +173,51 @@ function start(attempt=0) {
   })
 }
 
+async function startWithPortRecovery() {
+  for(let tries=0;tries<4;tries++) {
+    try {
+      return await start()
+    } catch(err) {
+      if(!err?.portConflict||smoke||quitting) throw err
+      const kind=err.portConflict.kind
+      if(portSource==='env') {
+        const g=buildPortConflictGuidance({kind,port,fromEnv:true})
+        throw new Error(`${g.message}\n\n${g.detail}`)
+      }
+      const altPort=await findAvailablePort({exclude:[port]})
+      const g=buildPortConflictGuidance({kind,port,altPort,fromEnv:false})
+      const buttons=altPort
+        ? [`改用固定端口 ${altPort} 并启动`,`重试端口 ${port}`,'退出']
+        : [`重试端口 ${port}`,'退出']
+      const res=await dialog.showMessageBox({
+        type:'warning',
+        title:g.title,
+        message:g.message,
+        detail:g.detail,
+        buttons,
+        defaultId:0,
+        cancelId:buttons.length-1
+      })
+      if(altPort&&res.response===0) {
+        try { writeSavedPort(portConfigFile(),altPort,{previousPort:port,reason:kind}) } catch {}
+        port=altPort
+        portSource='config'
+        continue
+      }
+      if((altPort&&res.response===1)||(!altPort&&res.response===0)) continue
+      quitting=true
+      app.exit(1)
+      return
+    }
+  }
+  throw new Error(`端口 ${port} 多次重试仍无法监听，请检查端口占用或通过环境变量 FORKLEARN_PORT 指定可用端口。`)
+}
+
 // Links leave the app: web pages and Codex thread links open in the system.
 function external(url) {
   try {
     const u=new URL(url)
-    if(['http:','https:'].includes(u.protocol)&&u.origin!==origin) return shell.openExternal(url)
+    if(['http:','https:'].includes(u.protocol)&&u.origin!==currentOrigin()) return shell.openExternal(url)
     if(u.protocol==='codex:'&&u.host==='threads'&&/^[0-9a-f-]{36}$/i.test(u.pathname.slice(1))) return shell.openExternal(url)
   } catch {}
 }
@@ -203,11 +258,13 @@ function setupHotUpdater() {
       if(!info.available||quitting||!win||win.isDestroyed()) return
       if(info.mode==='hot') {
         const mb=info.size?`（增量补丁仅 ${(info.size/1024/1024).toFixed(1)} MB）`:''
+        const notesTxt=String(info.notes||'').trim()
+        const thanks=/感谢/.test(notesTxt)?'':'感谢各位小伙伴的反馈和建议！\n\n'
         const res=await dialog.showMessageBox(win,{
           type:'info',
           title:'发现 ForkLearn 新版本',
           message:`发现新版本 v${info.latestVersion} ${mb}`,
-          detail:(info.notes?info.notes+'\n\n':'')+'支持秒级增量更新，无需重新下载完整安装包。',
+          detail:thanks+(notesTxt?notesTxt+'\n\n':'')+'支持秒级增量更新，无需重新下载完整安装包。',
           buttons:['立即更新并重启','稍后'],
           defaultId:0
         })
@@ -216,11 +273,13 @@ function setupHotUpdater() {
           relaunchForUpdate()
         }
       } else if(info.mode==='full') {
+        const notesTxt=String(info.notes||'').trim()
+        const thanks=/感谢/.test(notesTxt)?'':'感谢各位小伙伴的反馈和建议！\n\n'
         const res=await dialog.showMessageBox(win,{
           type:'info',
           title:'发现 ForkLearn 重要更新',
           message:`有可用新版本 v${info.latestVersion}`,
-          detail:(info.notes?info.notes+'\n\n':'')+(info.reason||'该版本包含底层引擎升级，请前往官网下载最新安装包。'),
+          detail:thanks+(notesTxt?notesTxt+'\n\n':'')+(info.reason||'该版本包含底层引擎升级，请前往官网下载最新安装包。'),
           buttons:['前往官网下载','稍后'],
           defaultId:0
         })
@@ -242,7 +301,7 @@ function open() {
     ...(process.platform!=='darwin'&&existsSync(iconPath)?{icon:iconPath}:{}),
     backgroundColor:bg,webPreferences:{session:ses,contextIsolation:true,nodeIntegration:false,sandbox:true}})
   win.webContents.setWindowOpenHandler(({url})=>{external(url);return {action:'deny'}})
-  win.webContents.on('will-navigate',(e,url)=>{if(!url.startsWith(origin+'/')){e.preventDefault();external(url)}})
+  win.webContents.on('will-navigate',(e,url)=>{if(!url.startsWith(currentOrigin()+'/')){e.preventDefault();external(url)}})
   win.on('close',()=>{if(!smoke) try {writeFileSync(boundsFile(),JSON.stringify(win.getBounds()))} catch {}})
   win.webContents.on('did-fail-load',(_e,code,desc)=>{if(code!==-3) fail('页面加载失败：'+desc)})
   // Recover cleanly from Chromium renderer OOM/crash instead of leaving a permanently white window
@@ -258,7 +317,7 @@ function open() {
     if(renderRecoverTimes.length<2) {
       renderRecoverTimes.push(now)
       setTimeout(()=>{
-        if(!quitting&&win&&!win.isDestroyed()) win.loadURL(origin+'/')
+        if(!quitting&&win&&!win.isDestroyed()) win.loadURL(currentOrigin()+'/')
       },350)
       return
     }
@@ -272,12 +331,12 @@ function open() {
     }).then(res=>{
       if(res.response===0&&!quitting&&win&&!win.isDestroyed()) {
         renderRecoverTimes=[]
-        win.loadURL(origin+'/')
+        win.loadURL(currentOrigin()+'/')
       }
     }).catch(()=>{})
   })
   if(smoke) win.webContents.once('did-finish-load',check)
-  win.loadURL(origin+'/')
+  win.loadURL(currentOrigin()+'/')
 }
 
 // Packaged-app check: defaults to Study Topics (学习主题), switches cleanly to 会话, and verifies PDF/WASM/OCR.
@@ -366,6 +425,6 @@ else {
       try { vaultKeyHex=(await initDesktopVaultKey(safeStorage,app.getPath('userData')))||'' } catch {}
     }
     if(smoke) setTimeout(()=>fail('timeout'),35000)
-    return start()
-  }).then(()=>{open();setupHotUpdater()}).catch(e=>fail(e.message))
+    return startWithPortRecovery()
+  }).then(()=>{if(!quitting){open();setupHotUpdater()}}).catch(e=>fail(e.message))
 }

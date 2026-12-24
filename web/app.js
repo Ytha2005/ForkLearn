@@ -81,6 +81,7 @@ function modal(title,items,ok,submit,danger=false) {
   $('#body input:not([type=file]),#body textarea')?.focus()
 }
 dialog?.addEventListener('close',()=>{
+  if(typeof closePopover==='function') closePopover()
   const okBtn=$('#ok')
   if(okBtn){okBtn.hidden=false;okBtn.disabled=false;okBtn.style.display=''}
 })
@@ -203,7 +204,7 @@ function demo() {
 let topicTab=false, sideFilter='all', outlineOpen=false, outlineTab='turns'
 let nodes=[], center, side, draft, db, selection
 const outlinePicked=new Set(), boardPicked=new Set()
-const closed=new Set(), closedGroups=new Set(), initializedGroupRoots=new Set(), inputs=new Map(), positions=new Map(), pending=new Map(), activity=new Map()
+const closed=new Set(), closedGroups=new Set(), initializedGroupRoots=new Set(), inputs=new Map(), positions=new Map(), pending=new Map(), activity=new Map(), followUpQueues=new Map()
 const workspaceOf=n=>({mode:chain(n)[0]?.workspace?.mode==='all'?'all':'ask'})
 const find=id=>nodes.find(n=>n.id===id)
 const active=()=>side||center
@@ -1980,6 +1981,7 @@ function pane(n,right) {
   scroll.append(box)
   p.append(scroll)
   if(n?.unclear?.length) p.append(unclearQueue(n))
+  if(n&&followUpQueueOf(n).length) p.append(followUpQueueBar(n))
   p.append(composer(n))
   return p
 }
@@ -3008,7 +3010,9 @@ function aboutPage() {
         updateMsg.textContent=`当前已是最新版本（v${r.currentVersion}）`
       } else if(r.mode==='hot'&&r.canHotUpdate) {
         const mb=r.size?`（增量补丁 ${(r.size/1024/1024).toFixed(1)} MB）`:''
-        updateMsg.textContent=`发现新版本 v${r.latestVersion} ${mb}${r.notes?'：'+r.notes:''}`
+        const notesTxt=String(r.notes||'').trim()
+        const thanks=/感谢/.test(notesTxt)?'':'感谢各位小伙伴的反馈和建议！'
+        updateMsg.textContent=`发现新版本 v${r.latestVersion} ${mb}`+(thanks?' · '+thanks:'')+(notesTxt?' '+notesTxt.replace(/\s*\n+\s*/g,' '):'')
         const applyBtn=button('download','立即增量更新并重启',async()=>{
           applyBtn.disabled=true
           updateMsg.textContent=`正在下载并校验 v${r.latestVersion} 增量补丁…`
@@ -3024,7 +3028,9 @@ function aboutPage() {
         },'primary')
         applyWrap.replaceChildren(applyBtn)
       } else {
-        updateMsg.textContent=`发现新版本 v${r.latestVersion}${r.reason?'（'+r.reason+'）':''}`
+        const notesTxt=String(r.notes||'').trim()
+        const thanks=/感谢/.test(notesTxt)?'':'感谢各位小伙伴的反馈和建议！'
+        updateMsg.textContent=`发现新版本 v${r.latestVersion}${r.reason?'（'+r.reason+'）':''}`+(thanks?' · '+thanks:'')+(notesTxt?' '+notesTxt.replace(/\s*\n+\s*/g,' '):'')
         const dlLink=el('a','aboutLink','前往官网下载安装包 ↗')
         dlLink.href=r.fullDownloadUrl||'https://forklearn.ythqwq.xyz/#download'
         dlLink.target='_blank'
@@ -3334,13 +3340,169 @@ function destination(box,plan,following,standalone,toggle) {
   box.replaceChildren(el('span','',text))
   if(following&&toggle) box.append(button(null,standalone?'改回原会话':'改为独立提问',toggle,'link'))
 }
+function followUpQueueOf(n) {
+  return n&&followUpQueues.has(n.id)?followUpQueues.get(n.id):[]
+}
+function enqueueFollowUp(n,item) {
+  if(!n?.id||!item?.text) return false
+  let list=followUpQueues.get(n.id)
+  if(!list) {list=[];followUpQueues.set(n.id,list)}
+  if(list.length>=10) {notice('当前节点最多排队 10 条追问，请稍后再添加');return false}
+  list.push(item)
+  return true
+}
+function removeFollowUp(n,itemId) {
+  if(!n?.id) return null
+  const list=followUpQueues.get(n.id)
+  if(!list?.length) return null
+  const idx=list.findIndex(x=>x.id===itemId)
+  if(idx<0) return null
+  const [removed]=list.splice(idx,1)
+  if(!list.length) followUpQueues.delete(n.id)
+  return removed
+}
+function clearFollowUpQueue(n) {
+  if(n?.id) followUpQueues.delete(n.id)
+}
+function stopNodeGeneration(n) {
+  if(!n) return
+  if(typeof n._stopOwn==='function') {n._stopOwn();return}
+  pending.get(n)?.abort()
+}
+function followUpStudyRouteOpts(root,targetNode,engine,isFresh) {
+  if(authOf(engine)==='key') return {tools:false}
+  if(!root?.study) return {}
+  if(!isFresh&&targetNode?.thread?.engine===engine) return {tools:!!targetNode.thread.cwd}
+  return {tools:false}
+}
+async function dispatchFollowUpItem(n,item) {
+  if(!n||!item||!nodes.includes(n)||pending.has(n)) return false
+  const root=chain(n)[0]
+  const ws=workspaceOf(n)
+  const engine=item.engine||preferred(n)
+  if(engine==='api'&&!apiConfig) {
+    inputs.set(n.id,item.text)
+    notice('请先在设置里配置 API Key，已保留排队问题到输入框')
+    settings('keys')
+    render()
+    return false
+  }
+  const extras=(!root?.study&&!item.minimal)?(()=>{
+    const brief=item.useBrief&&root?.brief?.trim()?root.brief.trim():''
+    const pins=item.usePins?F.pins(nodes,root).map(p=>({title:p.node.title,text:p.text})):[]
+    return (brief||pins.length)?{brief,pins}:null
+  })():null
+  const plan=F.route(n,engine,item.text,{
+    standalone:!!item.standalone,
+    minimal:!!item.minimal,
+    fresh:!!item.fresh,
+    workspace:ws,
+    extras,
+    ...followUpStudyRouteOpts(root,n,engine,!!item.fresh)
+  })
+  if(root?.study) Study.prepare(root,n,item.text,plan,!!item.minimal)
+  if(plan.kind==='blocked') {
+    inputs.set(n.id,item.text)
+    notice('排队追问无法自动发送：'+(plan.reason||'原会话不可接续')+'，已放回输入框')
+    render()
+    return false
+  }
+  n.messages.push(F.message('user',item.text))
+  if(plan.detach) n.localOnly=true
+  if(root?.study) {
+    if(engine!=='manual'&&Study.stageContextImages) {
+      await Study.stageContextImages(root,n,item.text,plan).catch(()=>{})
+    }
+    Object.assign(n.messages.at(-1),{refs:plan.refs,task:plan.task,studyPrompt:plan.prompt,...(plan.images?.length?{images:plan.images}:{})})
+    if(n.chapter) Study.clearFocusAsk?.(root)
+  }
+  n.preferred=engine
+  if(active()===n) bottom(n)
+  if(engine==='manual') {render();manual(n,plan.prompt)}
+  else run(n,plan,engine)
+  return true
+}
+function drainFollowUpQueue(n) {
+  if(!n||!nodes.includes(n)||pending.has(n)||n.error||n._stitching) return false
+  const list=followUpQueues.get(n.id)
+  if(!list?.length) return false
+  const next=list.shift()
+  if(!list.length) followUpQueues.delete(n.id)
+  dispatchFollowUpItem(n,next)
+  return true
+}
+function interruptAndSendFollowUp(n,itemId) {
+  const item=removeFollowUp(n,itemId)
+  if(!item) return
+  if(!pending.has(n)) {
+    delete n.error
+    render()
+    dispatchFollowUpItem(n,item)
+    return
+  }
+  if(typeof n._stopOwn==='function') {
+    n._stopOwn({forInterrupt:true})
+    render()
+    dispatchFollowUpItem(n,item)
+    return
+  }
+  n._interruptFollowUp=item
+  pending.get(n)?.abort()
+}
+function followUpQueueBar(n) {
+  const list=followUpQueueOf(n)
+  const isBusy=pending.has(n)
+  const box=el('div','followUpQueue')
+  const head=el('div','followUpHead')
+  head.append(
+    el('strong','','排队待发 '+list.length+' 条'),
+    el('span','small',isBusy?'本轮回答结束后按顺序自动发送':'当前已暂停自动发送，可手动发送或编辑')
+  )
+  if(list.length>1) {
+    head.append(button(null,'清空',()=>{clearFollowUpQueue(n);render()},'linkBtn'))
+  }
+  const rows=el('div','followUpList')
+  list.forEach((item,idx)=>{
+    const row=el('div','followUpItem')
+    row.append(el('span','followUpIdx','#'+(idx+1)))
+    const txt=el('span','followUpText',F.cut(item.text.replace(/\s+/g,' '),90))
+    txt.title=item.text
+    row.append(txt)
+    const acts=el('span','followUpActs')
+    if(idx===0) {
+      acts.append(button(null,isBusy?'立即插队':'立即发送',()=>interruptAndSendFollowUp(n,item.id),'linkBtn primaryLink'))
+    }
+    acts.append(
+      button(null,'编辑',()=>{
+        const popped=removeFollowUp(n,item.id)
+        if(!popped) return
+        const cur=(inputs.get(n.id)||'').trim()
+        const merged=cur?(popped.text+'\n'+cur):popped.text
+        inputs.set(n.id,merged)
+        render()
+        const ta=document.querySelector(`.pane:has(.scroll[data-node="${n.id}"]) .composer textarea`)||$('.composer textarea')
+        if(ta) {ta.focus();ta.setSelectionRange(ta.value.length,ta.value.length)}
+      },'linkBtn'),
+      button('close','',()=>{removeFollowUp(n,item.id);render()},'miniBtn','移出排队')
+    )
+    row.append(acts)
+    rows.append(row)
+  })
+  box.append(head,rows)
+  return box
+}
 function composer(n) {
   const outer=el('div','bottom'), form=el('form','composer')
   const field=el('textarea')
   const following=!!n?.link&&!n.localOnly
   let standalone=false
   const where=el('div','destination')
-  field.placeholder=n?'继续提问…':draft?.kind==='compare'?'确认或微调问题后，选另一模型发送…':draft?.kind==='fork'?'修改问题，从这里开启新分支…':'针对这段原文提问…'
+  const isNodeBusy=!!n&&pending.has(n)
+  field.placeholder=n
+    ?(isNodeBusy?'正在回答中，可继续输入下一条追问（回车自动排队）…':'继续提问…')
+    :draft?.kind==='compare'?'确认或微调问题后，选另一模型发送…'
+    :draft?.kind==='fork'?'修改问题，从这里开启新分支…'
+    :'针对这段原文提问…'
   const key=n?.id??[draft.anchor.mid,draft.anchor.start,draft.anchor.end].join('/')
   field.value=inputs.get(key)??(!n&&draft?.prefill?draft.prefill:'')
   field.maxLength=10000
@@ -3359,7 +3521,7 @@ function composer(n) {
   }
   const send=button('up','',null,'sendBtn')
   send.type='submit'
-  send.title=n?'发送':'追问'
+  send.title=n?(isNodeBusy?'加入排队（本轮回答结束后自动发送）':'发送'):'追问'
   function studyRouteOpts(targetNode,engine,isFresh){
     if(authOf(engine)==='key') return {tools:false}
     if(!root.study) return {}
@@ -3377,15 +3539,17 @@ function composer(n) {
   }
   function refresh() {
     const plan=prepare()
+    const busyNow=!!n&&pending.has(n)
     destination(where,plan,following,standalone,()=>{standalone=!standalone;refresh()})
     approval.hidden=!tooled.includes(mode.value)||authOf(mode.value)==='key'||plan.kind==='blocked'
-    send.disabled=pending.has(n)||!field.value.trim()||plan.kind==='blocked'
+    send.classList.toggle('isQueueSend',busyNow)
+    send.title=n?(busyNow?'加入排队（本轮回答结束后自动发送）':'发送'):'追问'
+    send.disabled=!field.value.trim()||plan.kind==='blocked'
     field.style.height='auto'
     field.style.height=Math.min(field.scrollHeight,240)+'px'
   }
   field.oninput=()=>{inputs.set(key,field.value);refresh()}
   mode.onchange=()=>{minimal=!n&&!!draft?.minimalDefault;fresh=false;refresh()}
-  field.disabled=pending.has(n)
   field.onkeydown=e=>{
     if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229) {
       e.preventDefault()
@@ -3428,6 +3592,27 @@ function composer(n) {
         Study.submitSingleSlideQuestion(root,{docObj:fa.docObj,pageIdx:fa.i,question:q,engine})
         return
       }
+    }
+    // Message queueing: if this node is actively streaming or queued, enqueue the follow-up instead of blocking the user!
+    if(n&&pending.has(n)) {
+      if(enqueueFollowUp(n,{
+        id:F.message('user','q').id,
+        text:q,
+        engine,
+        standalone,
+        minimal,
+        fresh,
+        useBrief,
+        usePins,
+        createdAt:Date.now()
+      })) {
+        field.value=''
+        inputs.delete(key)
+        render()
+        const ta=document.querySelector(`.pane:has(.scroll[data-node="${n.id}"]) .composer textarea`)||$('.composer textarea')
+        if(ta) ta.focus()
+      }
+      return
     }
     send.disabled=true
     let target=n
@@ -3535,6 +3720,7 @@ function answer(n,text,author,tools) {
   save()
   render()
   bottom(n)
+  setTimeout(()=>{if(nodes.includes(n)&&!pending.has(n)&&!n.error&&!n._stitching) drainFollowUpQueue(n)},0)
 }
 let progressTicker=0
 function ensureProgressTicker() {
@@ -3633,6 +3819,20 @@ async function run(n,plan,engine) {
     n.preferred=engine
     answer(n,bestQuizData.answer,bestQuizData.thread?.model||(plan.source?names[engine]:engineLabel(engine)),used(activity.get(n)))
     activity.delete(n)
+    return
+  }
+  const interruptItem=controller.signal.aborted?n._interruptFollowUp:null
+  if(interruptItem) {
+    delete n._interruptFollowUp
+    const partial=(activity.get(n)?.text||'').trim()
+    activity.delete(n)
+    pending.delete(n)
+    delete n.error
+    const note=partial?(partial+'\n\n*（已中断，转而回答后续追问）*'):'*（已中断，转而回答后续追问）*'
+    n.messages.push(F.message('assistant',note,engineLabel(engine)))
+    save()
+    render()
+    dispatchFollowUpItem(n,interruptItem)
     return
   }
   activity.delete(n)
@@ -3736,9 +3936,29 @@ function recordResponseUsage(usage,treeId='') {
   const r=treeId?find(treeId):null
   window.ForkLearnUX.recordUsage(usage,{topicId:r?.id||treeId||'',topicTitle:r?.title||''})
 }
-// Multiplexed batch execution over ONE HTTP NDJSON connection with server-side hardware + AI-rate governor.
-// Supports adaptive AIMD auto-throttling notifications via onThrottle.
-async function runBatchAPI(items,{concurrency=null,auto=null,signal,onStart,onProgress,onDone,onError,onThrottle}={}) {
+async function controlQueue(body) {
+  if(local||!body||typeof body!=='object') return null
+  try {
+    const r=await call('/api/queue/control',{
+      method:'POST',
+      headers:{'Content-Type':'application/json;charset=UTF-8','X-ForkLearn-Agent':'api'},
+      body:JSON.stringify(body)
+    })
+    if(!r.ok) return null
+    return await r.json()
+  } catch {return null}
+}
+async function fetchQueueStatus() {
+  if(local) return null
+  try {
+    const r=await call('/api/queue/status',{method:'POST',headers:{'X-ForkLearn-Agent':'api'}})
+    if(!r.ok) return null
+    return await r.json()
+  } catch {return null}
+}
+// Multiplexed batch execution over ONE HTTP NDJSON connection with server-side priority & hardware/rate governor.
+// Supports adaptive AIMD auto-throttling notifications via onThrottle, plus per-item promote/cancel events.
+async function runBatchAPI(items,{concurrency=null,auto=null,priority=null,batchId='',signal,onBatch,onStart,onProgress,onDone,onError,onThrottle,onPromoted,onCancelled}={}) {
   if(local) throw Error('离线界面不能批量生成，请用 ForkLearn 打开')
   if(!Array.isArray(items)||!items.length) return
   const treeById=new Map(items.map(it=>[it.id,it.tree||'']))
@@ -3748,10 +3968,17 @@ async function runBatchAPI(items,{concurrency=null,auto=null,signal,onStart,onPr
   for(let offset=0;offset<items.length;offset+=WAVE_MAX) {
     if(signal?.aborted) break
     const wave=items.slice(offset,offset+WAVE_MAX)
+    const reqBody={
+      auto:useAuto,
+      concurrency:useAuto?'auto':Math.min(limit,wave.length),
+      ...(priority!==null&&priority!==undefined?{priority}:{}),
+      ...(batchId&&offset===0?{batchId}:{}),
+      items:wave
+    }
     const response=await call('/api/batch',{
       method:'POST',
       headers:{'Content-Type':'application/json;charset=UTF-8','X-ForkLearn-Agent':'api'},
-      body:JSON.stringify({auto:useAuto,concurrency:useAuto?'auto':Math.min(limit,wave.length),items:wave}),
+      body:JSON.stringify(reqBody),
       signal
     })
     if(!response.ok) throw await failure(response)
@@ -3767,9 +3994,12 @@ async function runBatchAPI(items,{concurrency=null,auto=null,signal,onStart,onPr
         if(!line.trim()) continue
         let e
         try {e=JSON.parse(line)} catch {continue}
-        if(e.type==='start') onStart?.(e.id,e)
+        if(e.type==='batch') onBatch?.(e.batchId,e)
+        else if(e.type==='start') onStart?.(e.id,e)
         else if(e.type==='progress') onProgress?.(e.id,e)
         else if(e.type==='throttle') onThrottle?.(e)
+        else if(e.type==='promoted') onPromoted?.(e.id,e)
+        else if(e.type==='cancelled') onCancelled?.(e.id,e)
         else if(e.type==='done') {
           if(e.usage) recordResponseUsage(e.usage,treeById.get(e.id)||'')
           onDone?.(e.id,e)
@@ -3779,7 +4009,7 @@ async function runBatchAPI(items,{concurrency=null,auto=null,signal,onStart,onPr
     }
   }
 }
-async function generateTextBatch(entries,signal,{tree='',effort='',concurrency=null,auto=null,onStart,onEachDone,onThrottle}={}) {
+async function generateTextBatch(entries,signal,{tree='',effort='',concurrency=null,auto=null,priority=null,batchId='',onBatch,onStart,onEachDone,onThrottle,onPromoted,onCancelled}={}) {
   if(local) throw Error('离线界面不能直接生成，请用 ForkLearn 打开')
   const engine=resolveActiveEngine()
   if(engine==='api'&&!apiConfig) throw Error('请先在设置里配置多模态 API Key')
@@ -3787,6 +4017,8 @@ async function generateTextBatch(entries,signal,{tree='',effort='',concurrency=n
   const auth=authOf(engine)
   const items=entries.map((ent,idx)=>({
     id:ent.id||('b'+idx),
+    ...(ent.taskKey?{taskKey:ent.taskKey}:{}),
+    ...(ent.priority!==undefined?{priority:ent.priority}:{}),
     agent:engine,
     auth,
     ...(t.model?{model:t.model}:{}),
@@ -3800,18 +4032,19 @@ async function generateTextBatch(entries,signal,{tree='',effort='',concurrency=n
   }))
   const results=new Map()
   await runBatchAPI(items,{
-    concurrency,auto,signal,onStart,onThrottle,
+    concurrency,auto,priority,batchId,signal,onBatch,onStart,onThrottle,onPromoted,onCancelled,
     onDone:(id,data)=>{results.set(id,{ok:true,answer:data.answer||''});onEachDone?.(id,true,data.answer||'')},
+    onCancelled:(id,ev)=>{results.set(id,{ok:false,cancelled:true,reason:ev?.reason||'cancelled'});onCancelled?.(id,ev)},
     onError:(id,err)=>{results.set(id,{ok:false,error:err});onEachDone?.(id,false,err)}
   })
   return results
 }
 // Background calls (outline planning, continuations); supports native multimodal images directly in chat mode without escalating to tools.
-async function generateText(prompt,signal,{tree='',tools=false,mode='read',effort='',images=[]}={}) {
+async function generateText(prompt,signal,{tree='',tools=false,mode='read',effort='',images=[],priority=''}={}) {
   if(local) throw Error('离线界面不能直接生成，请用 ForkLearn 打开')
   const engine=resolveActiveEngine()
   if(engine==='api'&&!apiConfig) throw Error('请先在设置里配置多模态 API Key')
-  const tuneHdrs={...tuning(engine,{}),...(effort&&tooled.includes(engine)?{'X-ForkLearn-Effort':effort}:{})}
+  const tuneHdrs={...tuning(engine,{}),...(effort&&tooled.includes(engine)?{'X-ForkLearn-Effort':effort}:{}),...(priority?{'X-ForkLearn-Priority':String(priority)}:{})}
   const imgHdrs=Array.isArray(images)&&images.length&&tree?{'X-ForkLearn-Images':JSON.stringify(images),'X-ForkLearn-Tree':tree}:{}
   if(tools&&tree&&tooled.includes(engine)) {
     const safeMode=mode==='all'?'read':mode
@@ -4053,7 +4286,7 @@ function drawActivity(n,box=document.getElementById('activity-'+n.id)) {
     left.append(pulse,phaseEl)
     const right=el('div','progHeadRight')
     const timerEl=el('span','progTimer')
-    const stopBtn=button(null,'停止',()=>pending.get(n)?.abort(),'border progStopBtn')
+    const stopBtn=button(null,'停止',()=>stopNodeGeneration(n),'border progStopBtn')
     right.append(timerEl,stopBtn)
     head.append(left,right)
     const track=el('div','progBarTrack')
@@ -4134,8 +4367,8 @@ function drawActivity(n,box=document.getElementById('activity-'+n.id)) {
   const elapsedSec=isQueued?'排队中':(elapsedMs/1000).toFixed(1)+'s'
   let phaseText='',pct=18
   if(isQueued) {
-    phaseText='排队中，等待空闲并发槽位…'
-    pct=10
+    phaseText=state.promoted?'已提权为优先任务，正在启动…':'排队中，等待空闲并发槽位…'
+    pct=state.promoted?20:10
   } else if(state.phase==='retrying') {
     phaseText='连接波动，正在自动重试（第 '+(state.retryAttempt||1)+' 次）…'
     pct=22
@@ -4451,6 +4684,7 @@ function confirmDelete(n) {
       closed.delete(t.id)
       openShelves.delete(t.id)
       inputs.delete(t.id)
+      followUpQueues.delete(t.id)
       activity.delete(t)
     }
     if(removed.has(active())) {

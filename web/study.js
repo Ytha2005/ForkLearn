@@ -236,8 +236,12 @@ const Study=(()=>{
     if(r.demo||s.docs.some(d=>d.organized)||s.quizzes?.length>0)return true
     return nodes.some(nd=>nd.parent===r.id&&(nd.chapter||nd.practice)&&nd.messages?.length>0)
   }
-  function createTopicNode(title){
+  function createTopicNode(title,{engine=''}={}){
     const r=F.root(String(title||'').trim(),'学习主题',[])
+    if(engine&&engine!=='manual'){
+      r.preferred=engine
+      if(prefs.engine!==engine){prefs.engine=engine;savePrefs()}
+    }
     const def=typeof getDefaultStudyPrefs==='function'?getDefaultStudyPrefs():{depth:'score',style:''}
     r.study={docs:[],sections:[],notes:[],quizzes:[],i:0,outlineReady:false,goal:def.depth||'score',...(def.style?{extra:def.style}:{})}
     nodes.unshift(r);topicTab=true;view='read';if($('#search'))$('#search').value='';openNode(r,true)
@@ -246,6 +250,16 @@ const Study=(()=>{
   function create(){
     const f=input('例如：计算机组成原理、线性代数');f.maxLength=100
     const items=[hint('输入课程名称，导入课件、课本、讲义或真题后即可生成大纲。'),f]
+    let modelPicker=null
+    if(!local&&typeof enginePicker==='function'){
+      const initEng=prefs.engine&&prefs.engine!=='manual'?prefs.engine:preferred(null)
+      modelPicker=enginePicker(initEng)
+      const modelRow=box('createModelRow',
+        box('createModelLabel',el('strong','','使用模型'),el('span','createModelHint','用于大纲、精讲与出题')),
+        modelPicker
+      )
+      items.push(modelRow)
+    }
     let linkIn=null
     if(!local){
       const divider=el('div','onboardDivider createLinkDivider',el('span','','或从链接导入'))
@@ -254,6 +268,11 @@ const Study=(()=>{
       items.push(divider,linkIn)
     }
     modal('新建学习主题',items,'创建主题',()=>{
+      const pickedEngine=modelPicker?modelPicker.value:''
+      if(pickedEngine&&pickedEngine!=='manual'&&prefs.engine!==pickedEngine){
+        prefs.engine=pickedEngine
+        savePrefs()
+      }
       const rawLink=linkIn?linkIn.value.trim():''
       const title=f.value.trim()
       if(rawLink){
@@ -261,7 +280,7 @@ const Study=(()=>{
         return
       }
       if(!title)throw Error('请填写主题名')
-      createTopicNode(title)
+      createTopicNode(title,{engine:pickedEngine})
     })
   }
   function welcome(){
@@ -6186,7 +6205,7 @@ const Study=(()=>{
       refresh(r);render()
       const running=new Set()
       await generateTextBatch(entries,ctl.signal,{
-        tree:r.id,effort:'off',
+        tree:r.id,effort:'off',priority:'user',
         auto:typeof getConcurrencyMode==='function'?getConcurrencyMode()==='auto':true,
         concurrency:typeof getConcurrencyMode==='function'&&getConcurrencyMode()==='manual'?Math.min(getConcurrency(),entries.length):null,
         onStart:id=>{
@@ -6628,7 +6647,7 @@ const Study=(()=>{
       if(st.statusOverride)return st.statusOverride
       return (background?'后台整理':'整理')+catTitle+' '+st.doneDocs+'/'+Math.max(1,st.totalDocs)+' 份'+(st.added?'（已收录 '+st.added+' 题）':'')
     }
-    const st=u.organizingBank={total:todo.length,done:0,totalDocs:todo.length,doneDocs:0,active:0,added:0,staging:true,background,category,ctl,statusOverride:'',formatText:formatOrgText}
+    const st=u.organizingBank={total:todo.length,done:0,totalDocs:todo.length,doneDocs:0,active:0,added:0,staging:true,background,promotedToUser:false,activeBatchId:'',category,ctl,statusOverride:'',formatText:formatOrgText}
     syncGlobalProgress(r)
     if(!quiet){refresh(r);render()}
     let totalAdded=0, lastUiTick=0, seqCounter=0
@@ -6658,8 +6677,10 @@ const Study=(()=>{
           if(!sub.length||ctl.signal.aborted)return
           await generateTextBatch(sub,ctl.signal,{
             tree:r.id,effort:'off',
+            priority:(background&&!st.promotedToUser)?'background':'user',
             auto:!background&&isAutoConc&&sub.length<=8,
             concurrency:waveConc(sub.length),
+            onBatch:(bid)=>{st.activeBatchId=bid},
             onStart:(id)=>{
               runningIds.add(id);st.active=runningIds.size
               syncGlobalProgress(r)
@@ -6820,7 +6841,9 @@ const Study=(()=>{
           const sub=retryEntries.slice(off,off+MAX_WAVE_CHUNKS)
           await generateTextBatch(sub,ctl.signal,{
             tree:r.id,effort:'off',
+            priority:(background&&!st.promotedToUser)?'background':'user',
             concurrency:waveConc(sub.length),
+            onBatch:(bid)=>{st.activeBatchId=bid},
             onEachDone:(id,ok,answerText)=>{
               st.done++
               const meta=metaById.get(id)
@@ -6922,6 +6945,18 @@ const Study=(()=>{
       }
     }else if(readyDocs.length===1){
       card.append(cfgFieldRow('主干资料',box('cfgInlineBar',el('span','cfgSummaryText',cleanDocShortName(readyDocs[0].name,34)+'（'+readyDocs[0].pages.length+' 页）'))))
+    }
+
+    if(!local&&typeof enginePicker==='function'){
+      const curEng=prefs.engine&&prefs.engine!=='manual'?prefs.engine:preferred(r)
+      const topicModelPicker=enginePicker(curEng)
+      topicModelPicker.onchange=()=>{
+        if(topicModelPicker.value&&topicModelPicker.value!=='manual')r.preferred=topicModelPicker.value
+        save()
+        onConfigChange?.()
+        refresh(r)
+      }
+      card.append(cfgFieldRow('当前模型',box('cfgInlineBar cfgModelBar',topicModelPicker)))
     }
 
     const depthTrack=buildSegTrack(L.GOAL_TIERS,s.goal||'score',val=>{
@@ -7273,30 +7308,70 @@ const Study=(()=>{
   function startSection(r,c){
     viewSection(r,c.id,{autoStart:true})
   }
-  function preemptQueuedNode(r,nd){
-    if(!nd||!pending.has(nd)||!isNodeQueued(nd))return false
+  function promoteBackgroundBank(r){
+    const st=ui(r)?.organizingBank
+    if(!st||!st.background||st.promotedToUser)return
+    st.promotedToUser=true
+    if(st.activeBatchId&&typeof controlQueue==='function'){
+      controlQueue({action:'promote',batchId:st.activeBatchId,priority:'user'})
+    }
+  }
+  function clearBatchNodeHooks(nd){
+    if(!nd)return
+    delete nd._batchTaskKey
+    delete nd._stopOwn
+  }
+  function preemptQueuedNode(r,nd,{abortRunning=false}={}){
+    if(!nd||!pending.has(nd))return false
     const u=ui(r)
     const ctl=pending.get(nd)
     const isBgCtl=(u.prefetching&&u.prefetching.ctl===ctl)||(u.batchTeaching&&u.batchTeaching.ctl===ctl)
     if(!isBgCtl)return false
+    const taskKey=nd._batchTaskKey||''
     nd._preempted=true
+    clearBatchNodeHooks(nd)
     u.prefetching?.activeNodes?.delete(nd)
     u.batchTeaching?.activeNodes?.delete(nd)
     pending.delete(nd)
     activity.delete(nd)
     const last=nd.messages?.at(-1)
     if(last&&last.role==='user'&&(last.task==='teach'||last.task==='quiz'))nd.messages.pop()
+    if(taskKey&&typeof controlQueue==='function'){
+      controlQueue({action:'cancel',taskKey,abortRunning:!!abortRunning})
+    }
     return true
   }
-  function requestTeach(r,c,{forceModal=false}={}){
+  async function promoteOrPreemptQueuedNode(r,nd){
+    if(!nd||!pending.has(nd))return 'none'
+    const u=ui(r)
+    const ctl=pending.get(nd)
+    const isBgCtl=(u.prefetching&&u.prefetching.ctl===ctl)||(u.batchTeaching&&u.batchTeaching.ctl===ctl)
+    if(!isBgCtl)return 'running'
+    const taskKey=nd._batchTaskKey||''
+    if(taskKey&&typeof controlQueue==='function'){
+      const res=await controlQueue({action:'promote',taskKey,priority:0})
+      if(res?.ok&&res.matched>0){
+        const act=activity.get(nd)
+        if(act){
+          act.promoted=true
+          if(center===nd)drawActivity(nd)
+        }
+        return 'promoted'
+      }
+    }
+    if(isNodeQueued(nd)&&preemptQueuedNode(r,nd,{abortRunning:false}))return 'preempted'
+    return 'running'
+  }
+  async function requestTeach(r,c,{forceModal=false}={}){
     if(!c)return
     const ch=chapterOf(r,c)
     if(ch&&pending.has(ch)){
-      if(preemptQueuedNode(r,ch)){
+      view='read';openNode(ch,true)
+      const outcome=await promoteOrPreemptQueuedNode(r,ch)
+      if(outcome==='preempted'){
         teach(r,c,c.start,true,{open:true})
-        return
       }
-      view='read';openNode(ch,true);return
+      return
     }
     if(forceModal)openTeachPrefsModal(r,c,()=>teach(r,c,c.start,true))
     else teach(r,c,c.start,true)
@@ -7466,7 +7541,7 @@ const Study=(()=>{
     if(center===r)render()
     try{
       const prompt=L.courseOverviewPrompt(r.title,s.sections,s.docs,s)
-      const ans=await generateText(prompt,undefined,{tree:r.id,effort:'off'})
+      const ans=await generateText(prompt,undefined,{tree:r.id,effort:'off',priority:'background'})
       if(ans&&ans.trim()&&nodes.includes(r)){
         s.courseOverview=ans.trim()
         save()
@@ -7609,9 +7684,16 @@ const Study=(()=>{
     const chosenEngine=prefs.engine&&prefs.engine!=='manual'?prefs.engine:preferred(r)
     const canAutoRun=!local&&chosenEngine!=='manual'&&!(chosenEngine==='api'&&!apiConfig)&&!u.planning
     if(autoStart&&canAutoRun&&!wasTaught(ch)&&!ch.error){
-      // Foreground preemption: if this section is sitting queued behind background prefetch or batch waves, promote it to immediate foreground execution!
+      // Zero-waste foreground promotion: if this section is already queued/running in background prefetch or batch waves,
+      // promote that exact server task to P0 in-place instead of issuing a duplicate LLM request!
       if(pending.has(ch)){
-        if(!preemptQueuedNode(r,ch))return
+        promoteOrPreemptQueuedNode(r,ch).then(outcome=>{
+          if(outcome==='preempted'&&nodes.includes(r)&&!wasTaught(ch)&&!pending.has(ch)){
+            teach(r,c,c.start,true,{open:true})
+            if(!u.batchTeaching)scheduleLookaheadPrefetch(r,c.id)
+          }
+        })
+        return
       }
       teach(r,c,c.start,true,{open:true})
       if(!u.batchTeaching)scheduleLookaheadPrefetch(r,c.id)
@@ -7634,6 +7716,7 @@ const Study=(()=>{
     }
     const p=practiceNode(r,c)
     if(initialCat&&['exam','homework','ai'].includes(initialCat))p.practiceTab=initialCat
+    if(p.practiceTab==='exam')promoteBackgroundBank(r)
     if(typeof saveSoon==='function')saveSoon(350);else save()
     view='read';openNode(p,true)
   }
@@ -8840,7 +8923,7 @@ const Study=(()=>{
       ['ai','AI 生成题'+(allItems.length?' ('+allItems.length+')':'')]
     ]
     for(const [cid,clabel] of catDefs){
-      catTabs.append(btn(clabel,()=>{n.practiceTab=cid;if(typeof saveSoon==='function')saveSoon(300);else save();render()},'practiceCatTab'+(activeCat===cid?' on':'')))
+      catTabs.append(btn(clabel,()=>{n.practiceTab=cid;if(cid==='exam')promoteBackgroundBank(r);if(typeof saveSoon==='function')saveSoon(300);else save();render()},'practiceCatTab'+(activeCat===cid?' on':'')))
     }
     boxEl.append(catTabs)
     syncGlobalProgress(r)
@@ -9652,7 +9735,7 @@ const Study=(()=>{
         }
         if(fastEntries.length){
           const batchRes=await generateTextBatch(fastEntries.map(x=>({id:x.id,prompt:x.prompt,...(x.images?.length?{images:x.images}:{}),effort:'off'})),ctl.signal,{
-            tree:r.id,effort:'off',concurrency:Math.min(conc,fastEntries.length),
+            tree:r.id,effort:'off',priority:'user',concurrency:Math.min(conc,fastEntries.length),
             onThrottle:info=>{if(info.direction==='down')step((info.reason&&info.reason.includes('负载')?info.reason+'，并发调至 '+info.effectiveLimit:'触发限流/超时，并发自动降至 '+info.effectiveLimit+' 重试中')+'（已完成 '+doneDocs+'/'+docs.length+'）')},
             onEachDone:(_id,ok)=>{if(ok){doneDocs++;step('已完成 '+doneDocs+'/'+docs.length+' 份主干资料规划'+estHint)}}
           })
@@ -10213,6 +10296,7 @@ const Study=(()=>{
     u.batchTeaching.stop=true
     u.batchTeaching.ctl?.abort()
     for(const nd of u.batchTeaching.activeNodes||[]){
+      clearBatchNodeHooks(nd)
       if(pending.has(nd))pending.get(nd)?.abort()
       pending.delete(nd)
       activity.delete(nd)
@@ -10231,6 +10315,7 @@ const Study=(()=>{
     pf.ctl?.abort()
     for(const nd of pf.activeNodes||[]){
       if(pending.get(nd)===pf.ctl){
+        clearBatchNodeHooks(nd)
         pending.delete(nd);activity.delete(nd)
         const last=nd.messages?.at(-1)
         if(last&&last.role==='user'&&(last.task==='teach'||last.task==='quiz'))nd.messages.pop()
@@ -10295,23 +10380,35 @@ const Study=(()=>{
             if(!built||wasTaught(ch)||pending.has(ch)||u.preparingTeach?.has(ch.id))continue
             if(!nodes.includes(ch))nodes.push(ch)
             ch.messages.push(Object.assign(F.message('user',built.display),{refs:built.refs,task:built.task,studyPrompt:built.prompt,...(built.images?.length?{images:built.images}:{})}))
-            ch.preferred=chosenEngine;delete ch.error
+            ch.preferred=chosenEngine;delete ch.error;delete ch._preempted
             if(!t.sec.state)t.sec.state=1
+            const taskKey='pf:teach:'+ch.id+':'+Date.now()+'-'+k
+            ch._batchTaskKey=taskKey
+            ch._stopOwn=({forInterrupt=false}={})=>{
+              preemptQueuedNode(r,ch,{abortRunning:true})
+              if(!forInterrupt){ch.error='已停止请求';render();save()}
+            }
             pending.set(ch,ctl);pfState.activeNodes.add(ch)
             activity.set(ch,{tools:new Map(),asks:new Map(),engine:chosenEngine,startedAt:Date.now(),phase:'queued',tokens:0,thinkTokens:0,chars:0,thinkChars:0,quizLines:0,text:''})
             byId.set(itemId,{kind:'teach',sec:t.sec,node:ch,built})
-            batchItems.push({id:itemId,agent:chosenEngine,auth:authMode,...(tModel.model?{model:tModel.model}:{}),...(tooled.includes(chosenEngine)?{effort:tModel.effort||'low'}:{}),tree:r.id,scope:ch.id,mode:'chat',...(built.images?.length?{images:built.images}:{}),prompt:built.prompt})
+            batchItems.push({id:itemId,taskKey,priority:'prefetch',agent:chosenEngine,auth:authMode,...(tModel.model?{model:tModel.model}:{}),...(tooled.includes(chosenEngine)?{effort:tModel.effort||'low'}:{}),tree:r.id,scope:ch.id,mode:'chat',...(built.images?.length?{images:built.images}:{}),prompt:built.prompt})
           }else if(t.kind==='quiz'){
             const pr=practiceNode(r,t.sec)
             if(hasSectionAIQuiz(r,t.sec)||pending.has(pr))continue
             const built=await preparePracticePayload(r,t.sec,{targetNode:pr,chosenEngine})
             if(!built)continue
-            pr.lastScopeSig=built.scopeInfo.sig;pr.preferred=chosenEngine;delete pr.error
+            pr.lastScopeSig=built.scopeInfo.sig;pr.preferred=chosenEngine;delete pr.error;delete pr._preempted
             pr.messages.push(Object.assign(F.message('user',built.display),{refs:built.refs,task:'quiz',studyPrompt:built.prompt,...(built.images?.length?{images:built.images}:{}),...(built.targetCount>0?{targetCount:built.targetCount}:{})}))
+            const taskKey='pf:quiz:'+pr.id+':'+Date.now()+'-'+k
+            pr._batchTaskKey=taskKey
+            pr._stopOwn=({forInterrupt=false}={})=>{
+              preemptQueuedNode(r,pr,{abortRunning:true})
+              if(!forInterrupt){pr.error='已停止请求';render();save()}
+            }
             pending.set(pr,ctl);pfState.activeNodes.add(pr)
             activity.set(pr,{tools:new Map(),asks:new Map(),engine:chosenEngine,startedAt:Date.now(),phase:'queued',tokens:0,thinkTokens:0,chars:0,thinkChars:0,quizLines:0,text:''})
             byId.set(itemId,{kind:'quiz',sec:t.sec,node:pr})
-            batchItems.push({id:itemId,agent:chosenEngine,auth:authMode,...(tModel.model?{model:tModel.model}:{}),...(tooled.includes(chosenEngine)?{effort:tModel.effort||'low'}:{}),tree:r.id,scope:pr.id,mode:'chat',...(built.images?.length?{images:built.images}:{}),prompt:built.prompt})
+            batchItems.push({id:itemId,taskKey,priority:'prefetch',agent:chosenEngine,auth:authMode,...(tModel.model?{model:tModel.model}:{}),...(tooled.includes(chosenEngine)?{effort:tModel.effort||'low'}:{}),tree:r.id,scope:pr.id,mode:'chat',...(built.images?.length?{images:built.images}:{}),prompt:built.prompt})
           }else if(t.kind==='curated'){
             const units=await buildCuratedExtractUnits(r,t.cur,{signal:ctl.signal,allowAutoSplit:false})
             if(!units.length){
@@ -10335,6 +10432,7 @@ const Study=(()=>{
         let lastPfUi=0
         await runBatchAPI(batchItems,{
           auto:false,
+          priority:'prefetch',
           concurrency:Math.max(1,Math.min(getConcurrency(),batchItems.length,8)),
           signal:ctl.signal,
           onStart:(id)=>{
@@ -10345,6 +10443,46 @@ const Study=(()=>{
             syncGlobalProgress(r)
             if(u.tab===1)refresh(r)
             if(center===ent?.node||center===r)render();else tree()
+          },
+          onPromoted:(id)=>{
+            const ent=byId.get(id)
+            if(!ent?.node||ent.node._preempted||pending.get(ent.node)!==ctl)return
+            const act=activity.get(ent.node)
+            if(act){act.promoted=true;if(center===ent.node)drawActivity(ent.node)}
+          },
+          onProgress:(id,p)=>{
+            const ent=byId.get(id)
+            if(!ent?.node||ent.node._preempted||pending.get(ent.node)!==ctl)return
+            const act=activity.get(ent.node)
+            if(!act)return
+            if(p.phase)act.phase=p.phase
+            if(Number.isFinite(p.tokens))act.tokens=p.tokens
+            if(Number.isFinite(p.thinkTokens))act.thinkTokens=p.thinkTokens
+            if(Number.isFinite(p.chars))act.chars=p.chars
+            if(Number.isFinite(p.thinkChars))act.thinkChars=p.thinkChars
+            if(Number.isFinite(p.quizLines))act.quizLines=p.quizLines
+            if(p.reset)act.text=''
+            if(typeof p.delta==='string'&&p.delta)act.text+=p.delta
+            if(center===ent.node){
+              const boxEl=document.getElementById('activity-'+ent.node.id)
+              if(boxEl)drawActivity(ent.node,boxEl)
+            }
+          },
+          onCancelled:(id)=>{
+            const ent=byId.get(id)
+            if(!ent)return
+            pfState.done++
+            if(ent.node){
+              pfState.activeNodes.delete(ent.node)
+              clearBatchNodeHooks(ent.node)
+              if(pending.get(ent.node)===ctl){
+                pending.delete(ent.node);activity.delete(ent.node)
+                const last=ent.node.messages?.at(-1)
+                if(last&&last.role==='user'&&(last.task==='teach'||last.task==='quiz'))ent.node.messages.pop()
+              }
+            }
+            syncGlobalProgress(r)
+            if(center===ent.node||center===r)render();else tree()
           },
           onDone:(id,data)=>{
             const ent=byId.get(id)
@@ -10364,6 +10502,7 @@ const Study=(()=>{
               }
             }else{
               pfState.activeNodes.delete(ent.node)
+              clearBatchNodeHooks(ent.node)
               if(pending.get(ent.node)===ctl)pending.delete(ent.node)
               const act=activity.get(ent.node)
               let validAns=data?.answer||''
@@ -10403,6 +10542,7 @@ const Study=(()=>{
             pfState.done++
             if(ent.node&&!ent.node._preempted){
               pfState.activeNodes.delete(ent.node)
+              clearBatchNodeHooks(ent.node)
               if(pending.get(ent.node)===ctl){
                 pending.delete(ent.node);activity.delete(ent.node)
                 const last=ent.node.messages?.at(-1)
@@ -10416,6 +10556,7 @@ const Study=(()=>{
       }catch{}finally{
         for(const nd of pfState.activeNodes){
           if(pending.get(nd)===ctl){
+            clearBatchNodeHooks(nd)
             pending.delete(nd);activity.delete(nd)
             const last=nd.messages?.at(-1)
             if(last&&last.role==='user'&&(last.task==='teach'||last.task==='quiz'))nd.messages.pop()
@@ -10560,8 +10701,14 @@ const Study=(()=>{
                   activity.set(ch,{tools:new Map(),asks:new Map(),engine:chosenEngine,startedAt:Date.now(),phase:'queued',tokens:0,thinkTokens:0,chars:0,thinkChars:0,quizLines:0,text:''})
                   state.activeNodes.add(ch)
                   const itemId='sec-'+(secSeq++)
+                  const taskKey='batch:teach:'+ch.id+':'+itemId
+                  ch._batchTaskKey=taskKey
+                  ch._stopOwn=({forInterrupt=false}={})=>{
+                    preemptQueuedNode(r,ch,{abortRunning:true})
+                    if(!forInterrupt){ch.error='已停止请求';render();save()}
+                  }
                   const batchReq={
-                    id:itemId,agent:chosenEngine,auth:authMode,
+                    id:itemId,taskKey,priority:wi===0?'user':'prefetch',agent:chosenEngine,auth:authMode,
                     ...(tModel.model?{model:tModel.model}:{}),
                     ...(tooled.includes(chosenEngine)?{effort:tModel.effort||'low'}:{}),
                     tree:r.id,scope:ch.id,mode:'chat',
@@ -10590,8 +10737,14 @@ const Study=(()=>{
                   activity.set(pr,{tools:new Map(),asks:new Map(),engine:chosenEngine,startedAt:Date.now(),phase:'queued',tokens:0,thinkTokens:0,chars:0,thinkChars:0,quizLines:0,text:''})
                   state.activeNodes.add(pr)
                   const itemId='quiz-'+(quizSeq++)
+                  const taskKey='batch:quiz:'+pr.id+':'+itemId
+                  pr._batchTaskKey=taskKey
+                  pr._stopOwn=({forInterrupt=false}={})=>{
+                    preemptQueuedNode(r,pr,{abortRunning:true})
+                    if(!forInterrupt){pr.error='已停止请求';render();save()}
+                  }
                   const batchReq={
-                    id:itemId,agent:chosenEngine,auth:authMode,
+                    id:itemId,taskKey,priority:wi===0?'user':'prefetch',agent:chosenEngine,auth:authMode,
                     ...(tModel.model?{model:tModel.model}:{}),
                     ...(tooled.includes(chosenEngine)?{effort:tModel.effort||'low'}:{}),
                     tree:r.id,scope:pr.id,mode:'chat',
@@ -10638,6 +10791,7 @@ const Study=(()=>{
             }
             await runBatchAPI(currentWave,{
               auto:useAutoBatch,
+              priority:wi===0?'user':'prefetch',
               concurrency:useAutoBatch?null:Math.min(state.concurrency,currentWave.length),
               signal:ctl.signal,
               onStart:(id)=>{
@@ -10647,6 +10801,24 @@ const Study=(()=>{
                 const act=entry.ch?activity.get(entry.ch):null
                 if(act){act.startedAt=Date.now();act.phase='thinking';act.text=''}
                 flushUi()
+              },
+              onPromoted:(id)=>{
+                const entry=byId.get(id)
+                if(!entry?.ch||entry.ch._preempted||pending.get(entry.ch)!==ctl)return
+                const act=activity.get(entry.ch)
+                if(act){act.promoted=true;if(center===entry.ch)drawActivity(entry.ch)}
+              },
+              onCancelled:(id)=>{
+                const entry=byId.get(id)
+                if(!entry)return
+                if(entry.running){entry.running=false;state.active=Math.max(0,state.active-1)}
+                if(entry.ch){
+                  state.activeNodes.delete(entry.ch)
+                  clearBatchNodeHooks(entry.ch)
+                  if(pending.get(entry.ch)===ctl){pending.delete(entry.ch);activity.delete(entry.ch)}
+                }
+                state.done++
+                flushUi(center===entry.ch,entry.ch)
               },
               onThrottle:info=>{
                 if(Number.isFinite(info?.effectiveLimit))state.effectiveConcurrency=info.effectiveLimit
@@ -10687,7 +10859,7 @@ const Study=(()=>{
                   if(!ctl.signal.aborted&&(entry.qualityTries||0)<MAX_QUALITY_RETRIES){
                     queueForRepair(entry,'未返回内容');return
                   }
-                  state.activeNodes.delete(entry.ch);if(pending.get(entry.ch)===ctl)pending.delete(entry.ch);activity.delete(entry.ch)
+                  state.activeNodes.delete(entry.ch);clearBatchNodeHooks(entry.ch);if(pending.get(entry.ch)===ctl)pending.delete(entry.ch);activity.delete(entry.ch)
                   entry.ch.error='未收到有效回答'
                   state.failed++
                   flushUi(center===entry.ch,entry.ch)
@@ -10701,7 +10873,7 @@ const Study=(()=>{
                       queueForRepair(entry,chk.reason,'【重试修正要求】上次生成出现「'+chk.reason+'」，请直接输出完整、闭合、结构清晰的本节精讲正文，确保所有公式与代码块完整收尾，不要回显提示词。')
                       return
                     }
-                    state.activeNodes.delete(entry.ch);if(pending.get(entry.ch)===ctl)pending.delete(entry.ch);activity.delete(entry.ch)
+                    state.activeNodes.delete(entry.ch);clearBatchNodeHooks(entry.ch);if(pending.get(entry.ch)===ctl)pending.delete(entry.ch);activity.delete(entry.ch)
                     entry.ch.error='讲解质量校验未通过（'+chk.reason+'），请点重试'
                     state.failed++
                     flushUi(center===entry.ch,entry.ch)
@@ -10716,7 +10888,7 @@ const Study=(()=>{
                       queueForRepair(entry,'题目格式未解析','【重试修正要求】请严格使用 `<<<Q ... Q>>>` 块格式逐题输出（字段 `kind:`/`q:`/`opt:`/`a:`/`why:`/`src:`），不要代码块或多余开场白。')
                       return
                     }
-                    state.activeNodes.delete(entry.ch);if(pending.get(entry.ch)===ctl)pending.delete(entry.ch);activity.delete(entry.ch)
+                    state.activeNodes.delete(entry.ch);clearBatchNodeHooks(entry.ch);if(pending.get(entry.ch)===ctl)pending.delete(entry.ch);activity.delete(entry.ch)
                     entry.ch.error='出题格式解析未通过，请点重试'
                     state.failed++
                     flushUi(center===entry.ch,entry.ch)
@@ -10745,6 +10917,7 @@ const Study=(()=>{
                 }
                 const finalText=entry.accumulated?(entry.accumulated+'\n\n'+data.answer):data.answer
                 state.activeNodes.delete(entry.ch)
+                clearBatchNodeHooks(entry.ch)
                 if(pending.get(entry.ch)===ctl)pending.delete(entry.ch)
                 const act=activity.get(entry.ch)
                 entry.ch.thread=data.thread
@@ -10774,6 +10947,7 @@ const Study=(()=>{
                 }
                 if(entry.ch){
                   state.activeNodes.delete(entry.ch)
+                  clearBatchNodeHooks(entry.ch)
                   if(pending.get(entry.ch)===ctl)pending.delete(entry.ch)
                   activity.delete(entry.ch)
                   entry.ch.error=ctl.signal.aborted?'已停止请求':errMsg
@@ -10797,7 +10971,7 @@ const Study=(()=>{
       }finally{
         clearInterval(etaTick)
         if(typeof pendingFlushTimer!=='undefined'&&pendingFlushTimer)clearTimeout(pendingFlushTimer)
-        for(const nd of state.activeNodes){if(pending.get(nd)===ctl){pending.delete(nd);activity.delete(nd)}}
+        for(const nd of state.activeNodes){if(pending.get(nd)===ctl){clearBatchNodeHooks(nd);pending.delete(nd);activity.delete(nd)}}
         if(u.batchTeaching===state){delete u.batchTeaching;syncGlobalProgress(r);refresh(r);render();save()}
       }
     }
@@ -11465,7 +11639,11 @@ const Study=(()=>{
     const chTarget=chapterNode(r,c)
     const u=ui(r)
     if(u.preparingTeach?.has(chTarget.id))return null
-    // Preempt any stale background prefetch/batch worker for this node BEFORE awaiting async payload preparation!
+    // Preempt & cancel any stale background prefetch/batch worker for this node on the server BEFORE awaiting async payload preparation!
+    if(chTarget._batchTaskKey&&typeof controlQueue==='function'){
+      controlQueue({action:'cancel',taskKey:chTarget._batchTaskKey,abortRunning:true})
+    }
+    clearBatchNodeHooks(chTarget)
     chTarget._preempted=true
     u.preparingTeach??=new Set()
     u.preparingTeach.add(chTarget.id)
@@ -11504,7 +11682,9 @@ const Study=(()=>{
           }
           if(built.nextPage!=null&&nodes.includes(chTarget)){
             // Only massive >28p pure-scan sections ever reach here; append quietly without wiping the completed Part 1!
-            await stitchRemainingTeachParts(r,c,chTarget,built,null).catch(()=>{})
+            chTarget._stitching=true
+            try{await stitchRemainingTeachParts(r,c,chTarget,built,null).catch(()=>{})}
+            finally{delete chTarget._stitching;if(typeof drainFollowUpQueue==='function')drainFollowUpQueue(chTarget)}
           }
         })
         return {...res,done:verifiedDone}

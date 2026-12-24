@@ -98,7 +98,7 @@ function readBackupSnapshot(dataDir,id='auto-latest.json') {
   return JSON.parse(fs.readFileSync(full,'utf8'))
 }
 
-function buildSanitizedDiagnostics({dataDir='',appVersion='0.4.0',officeEngine=null,systemCaps=null,credStatus=null,clientInfo=null}={}) {
+function buildSanitizedDiagnostics({dataDir='',appVersion='0.4.0',officeEngine=null,systemCaps=null,credStatus=null,clientInfo=null,queueStatus=null}={}) {
   const safeOffice=officeEngine?{
     available:!!officeEngine.available,
     engine:officeEngine.engine||'none',
@@ -175,6 +175,7 @@ function buildSanitizedDiagnostics({dataDir='',appVersion='0.4.0',officeEngine=n
     system:systemCaps||null,
     officeEngine:safeOffice,
     credentials:safeCreds,
+    queue:queueStatus||null,
     client:safeClient,
     recentTraceLines:recentLog
   }
@@ -186,7 +187,7 @@ function buildSanitizedDiagnostics({dataDir='',appVersion='0.4.0',officeEngine=n
     'Runtime:   '+report.runtime.platform+' '+report.runtime.arch+' (OS '+report.runtime.osRelease+', Node '+report.runtime.node+(report.runtime.electron?', Electron '+report.runtime.electron:'')+')',
     '',
     '--- System & Capabilities ---',
-    JSON.stringify({system:report.system,officeEngine:report.officeEngine,credentials:report.credentials,client:report.client},null,2),
+    JSON.stringify({system:report.system,officeEngine:report.officeEngine,credentials:report.credentials,queue:report.queue,client:report.client},null,2),
     '',
     '--- Recent Sanitized Request Trace (last '+recentLog.length+' lines) ---',
     ...(recentLog.length?recentLog:['(empty)']),

@@ -576,6 +576,18 @@ dialog:has(.paletteList){width:min(94vw,600px);padding:18px 20px}
 .unclearList{display:flex;flex-direction:column;gap:4px;max-height:168px;overflow:auto}
 .unclearItem{display:flex;align-items:center;gap:6px}
 .unclearItem .linkBtn{flex:1;text-align:left;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Per-node follow-up message queue strip above composer */
+.followUpQueue{margin:0 auto 6px;max-width:760px;width:calc(100% - 32px);border:1px solid #cde2d6;background:#f4faf6;border-radius:12px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+.followUpHead{display:flex;align-items:center;gap:8px;font-size:12.5px}
+.followUpHead strong{color:var(--green);font-weight:650;flex:none}
+.followUpHead .small{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.followUpList{display:flex;flex-direction:column;gap:4px;max-height:148px;overflow:auto}
+.followUpItem{display:flex;align-items:center;gap:7px;padding:4px 7px;border-radius:8px;background:white;border:1px solid #dfeae4;font-size:12.5px;min-width:0}
+.followUpIdx{font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--green);background:var(--pale);padding:2px 6px;border-radius:999px;flex:none}
+.followUpText{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.followUpActs{display:inline-flex;align-items:center;gap:3px;flex:none}
+.followUpActs .linkBtn{padding:2px 7px;font-size:11.5px}
+.sendBtn.isQueueSend{box-shadow:0 0 0 2px #11665130}
 .rowLabel.tagUnclear{background:#fff3dc;color:#8a5200}
 .bmCard.isLocated{border-color:var(--green)!important;background:#f0faf5!important;box-shadow:0 0 0 2px #1166511a}
 .outlineDrawer .drawerBody,.outlineDrawer .bmGroup,.outlineDrawer .drawerCard{overflow-x:hidden;min-width:0}
@@ -878,6 +890,10 @@ dialog:has(.onboardModal),dialog:has(.dsGuideWrap){width:min(94vw,560px);padding
 :root[data-theme="dark"] mark.searchMark{background:#5c4610;color:#fff1be}
 :root[data-theme="dark"] #unclear{background:#2a2013;border-color:#7d5721;color:#f6c87d}
 :root[data-theme="dark"] .unclearQueue,:root[data-theme="dark"] .approval{background:#251f14;border-color:#5a4822}
+:root[data-theme="dark"] .followUpQueue{background:#15251f;border-color:#294a3d}
+:root[data-theme="dark"] .followUpItem{background:#1a2923;border-color:#2b4138;color:var(--ink)}
+:root[data-theme="dark"] .followUpIdx{background:#183c2f;color:#62d9af}
+:root[data-theme="dark"] .sendBtn.isQueueSend{box-shadow:0 0 0 2px #45c29744}
 :root[data-theme="dark"] .approval code{background:#18211e}
 :root[data-theme="dark"] .bmGroup{background:#16201c;border-color:#273731}
 :root[data-theme="dark"] .map{background:#0f1513}

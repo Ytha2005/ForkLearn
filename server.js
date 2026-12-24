@@ -17,6 +17,7 @@ const {saveBackupSnapshot,listBackupSnapshots,readBackupSnapshot,buildSanitizedD
 const {buildOfficeRenderPageHtml,OFFICE_RENDER_SCRIPT_JS}=require('./office-pdf')
 const {DEFAULT_MANIFEST_URLS,checkForHotUpdate,downloadAndInstallHotUpdate,readUpdateState}=require('./hot-updater')
 const {resolveZyxfImport,fetchZyxfFile}=require('./zyxf-import')
+const {createScheduler,PRIORITY,normalizePriority}=require('./scheduler')
 const {library}=require('./history')
 const {tracer}=require('./trace')
 const BASE_ROOT=process.env.FORKLEARN_BASE_ROOT||__dirname
@@ -72,7 +73,7 @@ function computeConcurrencyCaps(sys=readSystemStats()) {
   return {cpus,totalMemGB,freeMemGB,load1,loadRatio,underPressure,cliRecommended,cliHardCap,apiRecommended,apiHardCap}
 }
 
-function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{approvalTimeout=300000,batchCooldownMs=2000,trace=()=>{},creds=credentials(null,proxyFetch),workspaces=join(dataDir,'workspaces'),backupDir=dataDir,system=readSystemStats,models=(e,extra)=>listModels(e,undefined,undefined,undefined,undefined,undefined,extra),directLlm=(run===runCLI?runDirectLLM:null),directFetch=proxyFetch,builtinOfficeRenderer=null,appVersion=APP_VERSION,shellVersion=SHELL_VERSION,baseRoot=BASE_ROOT,updatesDir=process.env.FORKLEARN_UPDATES_DIR||'',updateManifestUrls=null,onRestartForUpdate=null,allowLocalZyxfHttp=false}={}) {
+function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{approvalTimeout=300000,batchCooldownMs=2000,fgGraceMs=180,fgWarmHoldMs=null,trace=()=>{},creds=credentials(null,proxyFetch),workspaces=join(dataDir,'workspaces'),backupDir=dataDir,system=readSystemStats,models=(e,extra)=>listModels(e,undefined,undefined,undefined,undefined,undefined,extra),directLlm=(run===runCLI?runDirectLLM:null),directFetch=proxyFetch,builtinOfficeRenderer=null,appVersion=APP_VERSION,shellVersion=SHELL_VERSION,baseRoot=BASE_ROOT,updatesDir=process.env.FORKLEARN_UPDATES_DIR||'',updateManifestUrls=null,onRestartForUpdate=null,allowLocalZyxfHttp=false}={}) {
   if(process.platform==='darwin') {
     try {
       mkdirSync(workspaces,{recursive:true})
@@ -84,7 +85,8 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
       }
     } catch {}
   }
-  const busy=new Set(), batchBusy=new Set(), modelCache=new Map(), warmPrefixes=new Map(), mediaCache=new Map()
+  const busy=new Set(), modelCache=new Map(), mediaCache=new Map()
+  const scheduler=createScheduler({system,computeConcurrencyCaps,batchCooldownMs,fgGraceMs,fgWarmHoldMs})
   const directHistory=new Map(), officeRenderJobs=new Map()
   const approvals=new Map(), allowed=new Map()
   let lastUpdateCheck=null
@@ -574,6 +576,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           officeEngine:detectOfficeEngine(dataDir,{hasBuiltin:typeof builtinOfficeRenderer==='function'}),
           systemCaps:computeConcurrencyCaps(system()),
           credStatus:creds.status(),
+          queueStatus:scheduler.status(),
           clientInfo
         }))
       }
@@ -691,17 +694,31 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
         if(req.url==='/api/system') {
           return json(200,computeConcurrencyCaps(system()))
         }
+        if(req.url==='/api/queue/status') {
+          return json(200,scheduler.status())
+        }
+        if(req.url==='/api/queue/control') {
+          const body=JSON.parse(raw||'{}')
+          const action=String(body?.action||'').trim().toLowerCase()
+          const batchId=typeof body?.batchId==='string'?body.batchId.trim().slice(0,80):''
+          const id=typeof body?.id==='string'?body.id.trim().slice(0,80):''
+          const taskKey=typeof body?.taskKey==='string'?body.taskKey.trim().slice(0,160):''
+          if(!['cancel','promote'].includes(action)) return json(400,{error:'无效的队列控制动作'})
+          if(!batchId&&!id&&!taskKey) return json(400,{error:'缺少目标任务标识'})
+          return json(200,scheduler.control({
+            action,
+            batchId,
+            id,
+            taskKey,
+            priority:body?.priority,
+            abortRunning:body?.abortRunning===true
+          }))
+        }
         if(req.url==='/api/batch') {
         const payload=JSON.parse(raw||'{}')
         const items=Array.isArray(payload.items)?payload.items:[]
         if(!items.length||items.length>600) return json(400,{error:'批量任务数量须在 1–600 之间'})
-        const isCliBatch=items.some(it=>it?.agent&&it.agent!=='api'&&!(directLlm&&it.auth==='key'&&(!it.mode||it.mode==='chat')))
-        const initCaps=computeConcurrencyCaps(system())
-        const hardCap=isCliBatch?initCaps.cliHardCap:initCaps.apiHardCap
-        const autoRec=isCliBatch?initCaps.cliRecommended:initCaps.apiRecommended
-        const isAuto=payload.auto===true||payload.concurrency==='auto'||!Number.isFinite(Number(payload.concurrency))
-        const requested=isAuto?hardCap:Math.max(1,Math.min(hardCap,Math.round(Number(payload.concurrency))))
-        const maxWorkers=Math.max(1,Math.min(hardCap,requested))
+        const customBatchId=typeof payload.batchId==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(payload.batchId.trim())?payload.batchId.trim():undefined
         res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8'})
         req.socket?.setNoDelay?.(true)
         const emit=event=>{if(!res.destroyed&&!res.writableEnded) res.write(JSON.stringify(event)+'\n')}
@@ -709,84 +726,42 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
         res.on('close',()=>{if(!res.writableEnded) controller.abort()})
         const nonRetryableRe=/(?:401|403|invalid[_\s-]?api[_\s-]?key|API Key 无效|没有权限|没有访问权限|未配置 API Key|还没有为 .* 配置 API Key|助手未登录|登录授权失效|没有找到对应的本机助手|批量项参数无效|模型或思考强度无效|不支持 API Key|工具操作需要授权|工具操作未获授权)/i
         const throttleRe=/(?:429|rate[_\s-]?limit|too many requests|overloaded|502|503|504|529|ETIMEDOUT|timeout|temporarily unavailable|等待超时|频率受限|额度或频率受限)/i
-        // Hardware + AI-Rate AIMD adaptive concurrency governor + Prefix-Affinity Warm-Start Scheduling:
-        // - Shares KV prefix cache across same-chapter/same-course siblings by holding duplicates ONLY until
-        //   the first item of that prefix finishes prefill (first-token or <=4.5s), while running distinct prefixes in parallel!
-        // - Automatically retries all non-auth runtime glitches up to 3 times; halves concurrency on 429/overload/timeout.
-        const now0=Date.now()
-        for(const [pk,ts] of warmPrefixes.entries()) if(now0-ts>300000) warmPrefixes.delete(pk)
-        const prefixKeyOf=p=>typeof p==='string'&&p.length>=2400?createHash('sha1').update(p.slice(0,2048)).digest('hex').slice(0,12):''
-        const queue=items.map(item=>({item,attempt:0,prefixKey:prefixKeyOf(item?.prompt)}))
-        const prefixWarming=new Map() // prefixKey -> deadlineMs
-        const warmHoldMs=Math.min(7000,Math.max(80,batchCooldownMs*3))
-        let effectiveLimit=Math.min(isAuto?autoRec:maxWorkers,items.length)
-        if(isCliBatch&&initCaps.underPressure&&effectiveLimit>2) effectiveLimit=Math.max(2,Math.min(3,Math.floor(effectiveLimit/3)))
-        let inFlight=0, cleanStreak=0, cooldownUntil=0, launched=0, wakeTimer=null, finished=false
-        const maxRetries=3
-        const staggerMs=(batchCooldownMs>=500&&isCliBatch)?90:(maxWorkers>12?20:0)
-        emit({type:'throttle',direction:'init',effectiveLimit,maxWorkers,hardCap,auto:isAuto,cpus:initCaps.cpus,totalMemGB:initCaps.totalMemGB})
-        let settleAll
-        const allDone=new Promise(ok=>{settleAll=ok})
-        const finishIfReady=()=>{
-          if(finished) return
-          if(controller.signal.aborted||(queue.length===0&&inFlight===0)){
-            finished=true
-            clearTimeout(wakeTimer)
-            settleAll()
-          }
-        }
-        const schedulePump=(delayMs)=>{
-          if(finished||controller.signal.aborted) return
-          clearTimeout(wakeTimer)
-          wakeTimer=setTimeout(pump,Math.max(10,delayMs))
-        }
-        const markPrefixWarm=(pk)=>{
-          if(!pk) return
-          warmPrefixes.set(pk,Date.now())
-          if(prefixWarming.has(pk)){
-            prefixWarming.delete(pk)
-            if(!finished&&queue.length>0) schedulePump(10)
-          }
-        }
-        const runEntry=async(entry)=>{
-          const {item,attempt,prefixKey}=entry
+        const executor=async({item,attempt,signal,onFirstToken,effectiveLimit})=>{
           const id=String(item?.id||'')
           const eng=item?.agent
           const prompt=typeof item?.prompt==='string'?item.prompt:''
           if(!id||(!Object.hasOwn(agents,eng)&&eng!=='api')||!prompt.trim()||prompt.length>786432){
-            markPrefixWarm(prefixKey)
+            onFirstToken()
             emit({id,type:'error',error:'批量项参数无效'});return 'fatal'
           }
           const itemAuth=item.auth==='key'?'key':'account'
           const itemMode=item.mode||'chat'
           if(!['chat','read','ask','auto','all'].includes(itemMode)){
-            markPrefixWarm(prefixKey)
+            onFirstToken()
             emit({id,type:'error',error:'批量项模式无效'});return 'fatal'
           }
           const itemModel=item.model, itemEffort=item.effort
           if(itemModel&&!/^[\w.:/@+\-[\]",]{1,160}$/.test(itemModel)||itemEffort&&!/^(none|off|low|medium|high|xhigh|max)$/.test(itemEffort)){
-            markPrefixWarm(prefixKey)
+            onFirstToken()
             emit({id,type:'error',error:'模型或思考强度无效'});return 'fatal'
           }
           const tune={...(itemModel?{model:itemModel}:{}),...(itemEffort?{effort:itemEffort}:{})}
           if(itemAuth==='key'){
-            if(!['codex','claude','dsh'].includes(eng)){markPrefixWarm(prefixKey);emit({id,type:'error',error:'该助手不支持 API Key'});return 'fatal'}
-            try{tune.key=resolveEngineKey(eng)}catch(err){markPrefixWarm(prefixKey);emit({id,type:'error',error:err.message});return 'fatal'}
+            if(!['codex','claude','dsh'].includes(eng)){onFirstToken();emit({id,type:'error',error:'该助手不支持 API Key'});return 'fatal'}
+            try{tune.key=resolveEngineKey(eng)}catch(err){onFirstToken();emit({id,type:'error',error:err.message});return 'fatal'}
           }
           const validTree=/^[a-zA-Z0-9-]{1,80}$/.test(item.tree||'')?item.tree:''
           let cwd, stagedImages=[]
           if(Array.isArray(item.images)&&item.images.length){
-            try{stagedImages=loadStagedImages(validTree,item.images)}catch(err){markPrefixWarm(prefixKey);emit({id,type:'error',error:err.message});return 'fatal'}
+            try{stagedImages=loadStagedImages(validTree,item.images)}catch(err){onFirstToken();emit({id,type:'error',error:err.message});return 'fatal'}
           }
           if(itemMode!=='chat'){
-            if(eng==='api'){markPrefixWarm(prefixKey);emit({id,type:'error',error:'直连 API 不支持工具模式'});return 'fatal'}
-            if(!validTree){markPrefixWarm(prefixKey);emit({id,type:'error',error:'缺少会话树编号'});return 'fatal'}
+            if(eng==='api'){onFirstToken();emit({id,type:'error',error:'直连 API 不支持工具模式'});return 'fatal'}
+            if(!validTree){onFirstToken();emit({id,type:'error',error:'缺少会话树编号'});return 'fatal'}
             cwd=join(workspaces,validTree)
             mkdirSync(cwd,{recursive:true,mode:0o700})
           }
           const studyTools=!!item.studyTools
-          const slot=Symbol()
-          batchBusy.add(slot)
           emit({id,type:'start',attempt})
           let lastProg=0, deltaBuf='', firstTokenSeen=false
           const minGap=effectiveLimit>=4?240:120
@@ -799,7 +774,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           const onProgress=p=>{
             if(!firstTokenSeen&&((p?.tokens||0)>0||(p?.thinkTokens||0)>0||(p?.chars||0)>0||p?.delta)){
               firstTokenSeen=true
-              markPrefixWarm(prefixKey)
+              onFirstToken()
             }
             if(typeof p?.delta==='string'&&p.delta) deltaBuf+=p.delta
             if(p?.reset){deltaBuf='';flushProg(p);return}
@@ -807,10 +782,10 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
             if(now-lastProg>=minGap) flushProg(p)
           }
           try{
-            if(controller.signal.aborted) throw Error('已停止')
+            if(signal.aborted||controller.signal.aborted) throw Error('已停止')
             let data
             if(eng==='api'){
-              data=await keys.ask(prompt,undefined,controller.signal,onProgress,stagedImages)
+              data=await keys.ask(prompt,undefined,signal,onProgress,stagedImages)
             }else if(directLlm&&itemAuth==='key'&&itemMode==='chat'){
               const upstream=resolveDirectUpstream(eng)
               const reqTimeout=Number(item.timeoutMs)
@@ -819,7 +794,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
                 :((itemEffort==='off'||itemEffort==='none')?90000:(itemEffort==='low'?120000:300000))
               data=await directLlm({
                 upstream,prompt,engine:eng,model:itemModel,effort:itemEffort,
-                images:stagedImages,signal:controller.signal,timeoutMs:itemTimeoutMs,
+                images:stagedImages,signal,timeoutMs:itemTimeoutMs,
                 onProgress,trace,sendFetch:directFetch
               })
             }else{
@@ -832,117 +807,40 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
               const itemTimeoutMs=Number.isFinite(reqTimeout)&&reqTimeout>=30000
                 ?Math.min(360000,Math.round(reqTimeout))
                 :((itemEffort==='off'||itemEffort==='none')?75000:(itemEffort==='low'?90000:360000))
-              data=await run(eng,prompt,undefined,controller.signal,undefined,{
+              data=await run(eng,prompt,undefined,signal,undefined,{
                 ...tune,timeout:itemTimeoutMs,ephemeral:true,...(validTree?{tree:validTree}:{}),
                 ...(stagedImages.length?{images:stagedImages}:{}),onProgress,
                 ...(effectiveMode!=='chat'?{mode:effectiveMode,cwd,approve,onEvent:()=>{},...(studyTools?{allowedTools:'Read,Grep,Glob'}:{})}:{})
               })
             }
-            markPrefixWarm(prefixKey)
+            onFirstToken()
+            if(deltaBuf) flushProg({})
             emit({id,type:'done',...data})
             return 'ok'
           }catch(err){
-            markPrefixWarm(prefixKey)
+            onFirstToken()
+            if(signal.aborted||controller.signal.aborted) return 'cancelled'
             const msg=String(err?.message||err)
-            if(!controller.signal.aborted&&!err?.code&&!nonRetryableRe.test(msg)){
+            if(!err?.code&&!nonRetryableRe.test(msg)){
               return {transient:true,shouldThrottle:throttleRe.test(msg),id,msg}
             }
             emit({id,type:'error',error:err?.code?'本地文件或助手不可用，请重试':msg})
             return 'fatal'
-          }finally{batchBusy.delete(slot)}
+          }
         }
-        const pump=()=>{
-          if(finished) return
-          if(controller.signal.aborted){finishIfReady();return}
-          const now=Date.now()
-          if(cooldownUntil>now){schedulePump(cooldownUntil-now);return}
-          const activeLimit=busy.size>0?Math.min(effectiveLimit,Math.max(2,Math.floor(effectiveLimit/2)),4):effectiveLimit
-          while(!controller.signal.aborted&&queue.length>0&&inFlight<activeLimit){
-            // Live hardware pressure guard before spawning another heavy CLI child process
-            if(isCliBatch&&inFlight>=2){
-              const liveCaps=computeConcurrencyCaps(system())
-              if(liveCaps.underPressure){
-                const prev=effectiveLimit
-                effectiveLimit=Math.max(2,Math.min(effectiveLimit,Math.floor(effectiveLimit*0.7)))
-                if(effectiveLimit<prev){
-                  emit({type:'throttle',direction:'down',prevLimit:prev,effectiveLimit,maxWorkers,reason:'电脑负载较高，自动降载防卡顿'})
-                }
-                if(inFlight>=effectiveLimit){schedulePump(Math.max(200,Math.min(800,batchCooldownMs)));break}
-              }
-            }
-            if(staggerMs&&launched>0){
-              const gap=cooldownUntil-Date.now()
-              if(gap>0){schedulePump(gap);break}
-              cooldownUntil=Date.now()+staggerMs
-            }
-            // Pick first queued item whose prefix isn't actively cold-warming so sibling tasks share KV cache
-            const tNow=Date.now()
-            let pickIdx=-1, earliestWarmUntil=Infinity
-            for(let qi=0;qi<queue.length;qi++){
-              const pk=queue[qi].prefixKey
-              const until=pk?prefixWarming.get(pk):0
-              if(!until||until<=tNow){
-                if(until&&until<=tNow) prefixWarming.delete(pk)
-                pickIdx=qi;break
-              }
-              if(until<earliestWarmUntil) earliestWarmUntil=until
-            }
-            if(pickIdx<0){
-              schedulePump(Math.max(25,earliestWarmUntil-tNow))
-              break
-            }
-            const [entry]=queue.splice(pickIdx,1)
-            if(entry.prefixKey&&!warmPrefixes.has(entry.prefixKey)&&queue.some(q=>q.prefixKey===entry.prefixKey)){
-              prefixWarming.set(entry.prefixKey,Date.now()+warmHoldMs)
-            }
-            inFlight++
-            launched++
-            runEntry(entry).then(outcome=>{
-              inFlight--
-              if(outcome==='ok'){
-                cleanStreak++
-                if(effectiveLimit<maxWorkers&&cleanStreak>=2){
-                  const liveCaps=computeConcurrencyCaps(system())
-                  if(!isCliBatch||(!liveCaps.underPressure&&liveCaps.loadRatio<1.45)){
-                    cleanStreak=0
-                    const prev=effectiveLimit
-                    effectiveLimit=Math.min(maxWorkers,effectiveLimit+2)
-                    if(effectiveLimit>prev) emit({type:'throttle',direction:'up',prevLimit:prev,effectiveLimit,maxWorkers})
-                  }
-                }
-              }else if(outcome&&outcome.transient){
-                cleanStreak=0
-                const prev=effectiveLimit
-                if(outcome.shouldThrottle) effectiveLimit=Math.max(1,Math.floor(effectiveLimit/2))
-                const baseWait=outcome.shouldThrottle?batchCooldownMs:Math.min(900,Math.max(250,Math.round(batchCooldownMs*0.45)))
-                const pauseMs=Math.round(baseWait*(1+entry.attempt*0.6+Math.random()*0.4))
-                if(outcome.shouldThrottle) cooldownUntil=Math.max(cooldownUntil,Date.now()+pauseMs)
-                if(entry.attempt<maxRetries){
-                  queue.push({item:entry.item,attempt:entry.attempt+1,prefixKey:entry.prefixKey})
-                  emit({type:'throttle',direction:outcome.shouldThrottle?'down':'retry',prevLimit:prev,effectiveLimit,maxWorkers,retryingId:outcome.id,attempt:entry.attempt+1,reason:outcome.msg.slice(0,80)})
-                }else{
-                  emit({id:outcome.id,type:'error',error:outcome.msg})
-                }
-              }
-              if(!controller.signal.aborted&&queue.length>0&&busy.size>0&&inFlight<effectiveLimit){
-            schedulePump(450)
-          }
-          finishIfReady()
-              if(!finished) schedulePump(Math.max(10,cooldownUntil-Date.now()))
-            })
-            if(staggerMs&&launched<maxWorkers&&queue.length>0&&inFlight<effectiveLimit){
-              schedulePump(staggerMs)
-              break
-            }
-          }
-          if(!controller.signal.aborted&&queue.length>0&&busy.size>0&&inFlight<effectiveLimit){
-            schedulePump(450)
-          }
-          finishIfReady()
-        }
-        controller.signal.addEventListener('abort',finishIfReady)
-        pump()
-        await allDone
+        const batchRun=scheduler.submitBatch({
+          batchId:customBatchId,
+          items,
+          auto:payload.auto,
+          concurrency:payload.concurrency,
+          priority:payload.priority,
+          maxRetries:3,
+          hasDirectLlm:!!directLlm,
+          signal:controller.signal,
+          emit,
+          executor
+        })
+        await batchRun.done
         if(!res.destroyed&&!res.writableEnded) res.end()
         return
       }
@@ -1000,16 +898,28 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
       }
       const studyTools=req.headers['x-forklearn-study-tools']==='1'
       const effectiveMode=studyTools&&mode==='all'?'read':mode
+      const reqPriority=normalizePriority(req.headers['x-forklearn-priority'],PRIORITY.FOREGROUND)
       if((source||key)&&busy.has(source||key)) return json(409,{error:'本分支还在等待回答'})
       if(busy.size>=75) return json(409,{error:'并发任务已达上限，请稍后重试'})
       const slot=source||key||Symbol()
       busy.add(slot)
+      const fgHandle=reqPriority===PRIORITY.FOREGROUND
+        ? scheduler.beginForeground({agent:engine,auth,mode:effectiveMode,hasDirectLlm:!!directLlm,prompt:raw})
+        : null
+      let slotReleased=false
+      const releaseSlot=()=>{
+        if(slotReleased) return
+        slotReleased=true
+        busy.delete(slot)
+        fgHandle?.end()
+      }
+      const onFirstToken=()=>{fgHandle?.markFirstToken()}
       const controller=new AbortController()
       res.on('close',()=>{if(!res.writableEnded) controller.abort()})
       const wantStream=req.headers['x-forklearn-stream']==='1'
       try {
         if(engine==='api'&&!wantStream) return json(200,await keys.ask(raw,key,controller.signal,null,stagedImages))
-        if(effectiveMode!=='chat'||wantStream) return await stream(engine,raw,key,controller,{mode:effectiveMode,cwd,scope,tune,source,validTree,studyTools,stagedImages,auth})
+        if(effectiveMode!=='chat'||wantStream) return await stream(engine,raw,key,controller,{mode:effectiveMode,cwd,scope,tune,source,validTree,studyTools,stagedImages,auth,onFirstToken,releaseSlot})
         if(directLlm&&auth==='key'&&!source) {
           const upstream=resolveDirectUpstream(engine)
           return json(200,await directLlm({
@@ -1021,24 +931,36 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
         const native=source?await sessions.resume(engine,source):undefined
         json(200,await run(engine,raw,key,controller.signal,native,source?{}:{...tune,...(validTree?{tree:validTree}:{}),...(stagedImages.length?{images:stagedImages}:{})}))
       }
-      finally {busy.delete(slot)}
+      finally {
+        releaseSlot()
+      }
     } catch(err) {
       json(502,{error:err instanceof SyntaxError?'输入格式无效':err.code?'本地文件或助手不可用，请刷新重试':err.message})
     }
 
     // Tool runs (and X-ForkLearn-Stream=1 chat runs) answer as NDJSON so approval cards & live progress can appear while waiting.
-    async function stream(engine,raw,key,controller,{mode,cwd,scope,tune,source,validTree,studyTools,stagedImages=[],auth='account'}) {
+    async function stream(engine,raw,key,controller,{mode,cwd,scope,tune,source,validTree,studyTools,stagedImages=[],auth='account',onFirstToken=null,releaseSlot=null}) {
+      let fgTokenSeen=false
+      const trackProgress=emitFn=>p=>{
+        if(!fgTokenSeen&&((p?.tokens||0)>0||(p?.thinkTokens||0)>0||(p?.chars||0)>0||p?.delta)){
+          fgTokenSeen=true
+          onFirstToken?.()
+        }
+        emitFn({type:'progress',...p})
+      }
       if(engine==='api') {
         res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8'})
         req.socket?.setNoDelay?.(true)
         const emit=event=>{if(!res.destroyed&&!res.writableEnded) res.write(JSON.stringify(event)+'\n')}
         emit({type:'progress',phase:'thinking',tokens:0,thinkTokens:0,chars:0})
         try {
-          const data=await keys.ask(raw,key,controller.signal,p=>emit({type:'progress',...p}),stagedImages)
+          const data=await keys.ask(raw,key,controller.signal,trackProgress(emit),stagedImages)
+          onFirstToken?.()
           emit({type:'done',...data})
         } catch(err) {
           emit({type:'error',error:err.code?'本地文件或助手不可用，请刷新重试':err.message})
         } finally {
+          releaseSlot?.()
           res.end()
         }
         return
@@ -1055,12 +977,14 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
             upstream,prompt:raw,threadKey:key,historyMap:directHistory,engine,
             model:tune.model,effort:tune.effort,images:stagedImages,
             signal:controller.signal,timeoutMs:askTimeoutMs,
-            onProgress:p=>emit({type:'progress',...p}),trace,sendFetch:directFetch
+            onProgress:trackProgress(emit),trace,sendFetch:directFetch
           })
+          onFirstToken?.()
           emit({type:'done',...data})
         } catch(err) {
           emit({type:'error',error:err.code?'本地文件或助手不可用，请刷新重试':err.message})
         } finally {
+          releaseSlot?.()
           res.end()
         }
         return
@@ -1110,18 +1034,21 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           ?((tune.effort==='off'||tune.effort==='none')?75000:(tune.effort==='low'?95000:180000))
           :undefined
         const runOpts=mode!=='chat'
-          ?{...(native?{}:tune),mode,cwd,approve,onEvent:emit,onProgress:p=>emit({type:'progress',...p}),...(studyTools?{allowedTools:'Read,Grep,Glob'}:{}),...(stagedImages.length?{images:stagedImages}:{})}
-          :{...(native?{}:{...tune,...(validTree?{tree:validTree}:{}),...(askTimeoutMs?{timeout:askTimeoutMs}:{})}),...(stagedImages.length?{images:stagedImages}:{}),onProgress:p=>emit({type:'progress',...p})}
+          ?{...(native?{}:tune),mode,cwd,approve,onEvent:emit,onProgress:trackProgress(emit),...(studyTools?{allowedTools:'Read,Grep,Glob'}:{}),...(stagedImages.length?{images:stagedImages}:{})}
+          :{...(native?{}:{...tune,...(validTree?{tree:validTree}:{}),...(askTimeoutMs?{timeout:askTimeoutMs}:{})}),...(stagedImages.length?{images:stagedImages}:{}),onProgress:trackProgress(emit)}
         const data=await run(engine,raw,key,controller.signal,native,runOpts)
+        onFirstToken?.()
         emit({type:'done',...data})
       } catch(err) {
         emit({type:'error',error:err.code?'本地文件或助手不可用，请刷新重试':err.message})
       } finally {
         for(const id of [...mine]) approvals.get(id)?.settle('deny')
+        releaseSlot?.()
         res.end()
       }
     }
   })
+  server.on('close',()=>scheduler.shutdown())
   serverRef=server
   return server
 }
@@ -1180,12 +1107,17 @@ if(require.main===module) {
     const onRestartForUpdate=typeof process.send==='function'
       ?(version)=>{try{process.send({type:'relaunch-for-update',version})}catch{}}
       :null
-    createServer(runCLI,library(),providers(proxyFetch,apiStore),{
+    const srv=createServer(runCLI,library(),providers(proxyFetch,apiStore),{
       creds:credentials(platformStore,proxyFetch),
       trace,
       builtinOfficeRenderer,
       onRestartForUpdate
-    }).listen(port,'127.0.0.1',()=>console.log('ForkLearn  http://127.0.0.1:'+port))
+    })
+    srv.on('error',err=>{
+      console.error(`[ForkLearn listen-error] code=${err?.code||'UNKNOWN'} port=${port} message=${err?.message||err}`)
+      process.exit(1)
+    })
+    srv.listen(port,'127.0.0.1',()=>console.log('ForkLearn  http://127.0.0.1:'+port))
   })
 }
 module.exports={createServer,runCLI,computeConcurrencyCaps}
