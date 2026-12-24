@@ -46,13 +46,18 @@ function button(name,label,click,cls='',title=label) {
 }
 const dialog=$('dialog'), ask=$('#ask')
 let timer
-function notice(text,undo) {
+function notice(text,undo,extraActions=null) {
   clearTimeout(timer)
   const toast=$('#toast')
   toast.replaceChildren(text)
+  if(Array.isArray(extraActions)) {
+    for(const act of extraActions) {
+      if(act?.label&&typeof act.run==='function') toast.append(button(null,act.label,()=>{toast.hidden=true;act.run()},'toastAct'))
+    }
+  }
   if(undo) toast.append(button(null,'撤销',()=>{toast.hidden=true;undo()},'toastAct'))
   toast.hidden=false
-  timer=setTimeout(()=>toast.hidden=true,undo?6000:3200)
+  timer=setTimeout(()=>toast.hidden=true,(undo||extraActions?.length)?6500:3200)
 }
 let modalSeq=0
 function modal(title,items,ok,submit,danger=false) {
@@ -106,8 +111,33 @@ function onDialogClosed() {
   }
 }
 dialog?.addEventListener('close',onDialogClosed)
+function copyFallback(text) {
+  try {
+    const ta=document.createElement('textarea')
+    ta.value=String(text??'')
+    ta.setAttribute('readonly','')
+    ta.style.cssText='position:fixed;left:-9999px;top:0;opacity:0'
+    ;(document.querySelector('dialog[open]')||document.body).append(ta)
+    ta.select()
+    ta.setSelectionRange(0,ta.value.length)
+    const ok=document.execCommand('copy')
+    ta.remove()
+    return ok
+  } catch { return false }
+}
 function copy(text) {
-  navigator.clipboard?.writeText(text).then(()=>notice('已复制')).catch(()=>notice('请手动复制选中的文本'))
+  const s=String(text??'')
+  if(!s) return
+  if(navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(s).then(()=>notice('已复制')).catch(()=>{
+      if(copyFallback(s)) notice('已复制')
+      else notice('请按 '+(navigator.platform?.includes('Mac')?'⌘C':'Ctrl+C')+' 复制选中的文本')
+    })
+  } else if(copyFallback(s)) {
+    notice('已复制')
+  } else {
+    notice('请按 '+(navigator.platform?.includes('Mac')?'⌘C':'Ctrl+C')+' 复制选中的文本')
+  }
 }
 // Example tree: learning self-attention. It shows branches, merged chains (A › A1 › A2),
 // tags, learned nodes, several sources and one answer that used tools.
@@ -709,7 +739,8 @@ function tree() {
     }
     const liveKidsAll=kids.filter(c=>!c.archived)
     const isUntaughtChapter=!!(secMeta&&!secMeta.taught&&!pending.has(n))
-    const row=el('div','row'+(!n.parent?' root':'')+(n===active()?' current':'')+(n.pinned?' pinnedRow':'')+(hitInfo?' hasSnippet':'')+(isUntaughtChapter?' untaughtRow':''))
+    const topicRootForSec=secMeta?chain(n)[0]:null
+    const row=el('div','row'+(!n.parent?' root':'')+(n===active()?' current':'')+(n.pinned?' pinnedRow':'')+(hitInfo?' hasSnippet':'')+(isUntaughtChapter?' untaughtRow':'')+(secMeta&&Study.isJustMoved?.('sec:'+secMeta.sec.id)?' justMovedRow':''))
     const fold=button(closed.has(n.id)?'next':'down','',()=>{
       if(!closed.delete(n.id)) closed.add(n.id)
       tree()
@@ -717,16 +748,26 @@ function tree() {
     // Top-level root keeps its left chevron; all child rows sit flush against ├── and expand only 1 level on demand!
     if(!term&&!n.parent) row.append(hasSub?fold:el('i','fold'))
     const rowIcon=!n.parent?(n.pinned?'pin':'book'):n.done?'check':n.practice?'spark':n.chapter?'book':null
-    const secCode=secMeta?(secMeta.code||(Study.sectionCode?Study.sectionCode(chain(n)[0],secMeta.sec):'§'+(secMeta.idx+1))):''
+    const secCode=secMeta?(secMeta.code||(Study.sectionCode?Study.sectionCode(topicRootForSec,secMeta.sec):'§'+(secMeta.idx+1))):''
     const cleanSecTitle=(raw)=>Study.cleanSectionTitle?Study.cleanSectionTitle(raw,secCode):String(raw||'')
     const rowTitle=(topicTab&&n.practice==='__course__')?'综合模拟卷':(topicTab&&n.practice==='__exam_bank__')?'历年真题汇总':secMeta?cleanSecTitle(secMeta.sec.title||n.title):n.title
     const b=button(rowIcon,rowTitle,()=>{
       if(n===active()&&hasSub){if(!closed.delete(n.id))closed.add(n.id);tree();return}
       if(!secMeta&&hasSub) closed.delete(n.id)
-      if(secMeta) Study.viewSection(chain(n)[0],secMeta.sec.id)
+      if(secMeta) Study.viewSection(topicRootForSec,secMeta.sec.id)
       else openNode(n)
-    },'open',secMeta?(secCode+' '+secMeta.sec.title+(isUntaughtChapter?'（尚未生成讲解）':'')):rowTitle)
-    if(secMeta) {
+    },'open',secMeta?(secCode+' '+secMeta.sec.title+(isUntaughtChapter?'（尚未生成讲解）':'')+'（可拖动排序或右键移动）'):rowTitle)
+    if(secMeta&&topicRootForSec) {
+      row.dataset.topicId=topicRootForSec.id
+      row.dataset.dragKind='section'
+      row.dataset.secId=secMeta.sec.id
+      row.dataset.groupKey=secMeta.groupKey||'all'
+      row.dataset.dragTitle=cleanSecTitle(secMeta.sec.title||n.title)
+      row.dataset.dragCode=secCode
+      row.oncontextmenu=e=>{
+        e.preventDefault();e.stopPropagation()
+        Study.openSectionMenu?.({x:e.clientX,y:e.clientY},topicRootForSec,secMeta.sec)
+      }
       const labelEl=b.querySelector('.ellipsis')
       if(labelEl) b.insertBefore(el('span','secIdx',secCode),labelEl)
       if(secMeta.sec.important) b.append(el('em','secStarDot','★'))
@@ -735,7 +776,12 @@ function tree() {
     if(!term&&n.parent&&liveKidsAll.length>0&&closed.has(n.id)) {
       b.append(el('em','subFoldMark','▸ '+liveKidsAll.length))
     }
-    row.append(b,archiveButton(n,'rowAct'))
+    if(secMeta&&topicRootForSec) {
+      const mBtn=button('more','',e=>{e.stopPropagation();Study.openSectionMenu?.(mBtn,topicRootForSec,secMeta.sec)},'rowAct secMenuAct','移动或编辑此节')
+      row.append(b,mBtn,archiveButton(n,'rowAct'))
+    } else {
+      row.append(b,archiveButton(n,'rowAct'))
+    }
     if(term&&shelvedIn(n)) row.classList.add('shelved')
     if(pending.has(n)) {
       const isQueued=activity.get(n)?.phase==='queued'
@@ -762,21 +808,32 @@ function tree() {
       const liveKids=kids.filter(c=>!shelf.includes(c))
       if(secs.length) {
         const rendered=new Set()
-        const renderSecEntry=(sec,idx,host,codeOverride='')=>{
+        const renderSecEntry=(sec,idx,host,codeOverride='',groupKey='all')=>{
           const code=codeOverride||(Study.sectionCode?Study.sectionCode(n,sec):'§'+(idx+1))
           const ch=liveKids.find(c=>c.chapter===sec.id)
           if(ch) {
             rendered.add(ch.id)
             const taught=ch.messages.some(m=>m.role==='assistant'&&['teach','teachPart','teachPage'].includes(m.task))
-            add(ch,host,null,{sec,idx,code,taught})
+            add(ch,host,null,{sec,idx,code,taught,groupKey})
           } else {
-            const vRow=el('div','row untaughtRow')
+            const vRow=el('div','row untaughtRow'+(Study.isJustMoved?.('sec:'+sec.id)?' justMovedRow':''))
             const disp=Study.cleanSectionTitle?Study.cleanSectionTitle(sec.title||'',code):String(sec.title||'')
-            const vb=button('book',disp,()=>Study.viewSection(n,sec.id),'open',code+' '+sec.title+'（点击查看资料或进入待讲解页）')
+            vRow.dataset.topicId=n.id
+            vRow.dataset.dragKind='section'
+            vRow.dataset.secId=sec.id
+            vRow.dataset.groupKey=groupKey
+            vRow.dataset.dragTitle=disp
+            vRow.dataset.dragCode=code
+            vRow.oncontextmenu=e=>{
+              e.preventDefault();e.stopPropagation()
+              Study.openSectionMenu?.({x:e.clientX,y:e.clientY},n,sec)
+            }
+            const vb=button('book',disp,()=>Study.viewSection(n,sec.id),'open',code+' '+sec.title+'（可拖动排序或右键移动）')
             const labelEl=vb.querySelector('.ellipsis')
             if(labelEl) vb.insertBefore(el('span','secIdx',code),labelEl)
             if(sec.important) vb.append(el('em','secStarDot','★'))
-            vRow.append(vb)
+            const vm=button('more','',e=>{e.stopPropagation();Study.openSectionMenu?.(vm,n,sec)},'rowAct secMenuAct','移动或编辑此节')
+            vRow.append(vb,vm)
             host.append(vRow)
           }
         }
@@ -799,7 +856,17 @@ function tree() {
               const ch=liveKids.find(c=>c.chapter===sec.id)
               return ch?.messages?.some(m=>m.role==='assistant'&&['teach','teachPart','teachPage'].includes(m.task))
             }).length
-            const gRow=el('div','row chapGroupRow'+(hasCurInGrp&&isClosed?' hasActiveSec':''))
+            const gRow=el('div','row chapGroupRow'+(hasCurInGrp&&isClosed?' hasActiveSec':'')+(Study.isJustMoved?.('grp:'+grp.key)?' justMovedRow':''))
+            gRow.dataset.topicId=n.id
+            gRow.dataset.dragKind='group'
+            gRow.dataset.groupKey=grp.key
+            gRow.dataset.groupClosed=isClosed?'1':'0'
+            gRow.dataset.dragTitle=grp.title
+            gRow.dataset.dragCode='章'
+            gRow.oncontextmenu=e=>{
+              e.preventDefault();e.stopPropagation()
+              Study.openChapterMenu?.({x:e.clientX,y:e.clientY},n,grp,{surface:'sidebar'})
+            }
             const gb=button('book',grp.title,()=>{
               if(isClosed) {
                 closedGroups.delete(gKey)
@@ -809,14 +876,15 @@ function tree() {
                 closedGroups.add(gKey)
                 tree()
               }
-            },'open',grp.title+'（共 '+grp.items.length+' 节，单击展开或收起）')
+            },'open',grp.title+'（共 '+grp.items.length+' 节；可拖动调整章序或右键移动）')
             gb.append(el('em','chapGroupMeta',(isClosed?'▸ ':'▾ ')+(taughtInGrp?taughtInGrp+'/'+grp.items.length:grp.items.length+' 节')))
-            gRow.append(gb)
+            const gm=button('more','',e=>{e.stopPropagation();Study.openChapterMenu?.(gm,n,grp,{surface:'sidebar'})},'rowAct secMenuAct','移动或重命名此大章')
+            gRow.append(gb,gm)
             sub.append(gRow)
             if(!isClosed) {
               const gSub=el('div','children chapGroupChildren')
               sub.append(gSub)
-              for(const {sec,idx,code} of grp.items) renderSecEntry(sec,idx,gSub,code)
+              for(const {sec,idx,code} of grp.items) renderSecEntry(sec,idx,gSub,code,grp.key)
             } else {
               for(const {sec} of grp.items) {
                 const ch=liveKids.find(c=>c.chapter===sec.id)
@@ -826,8 +894,8 @@ function tree() {
           }
         } else {
           const flatItems=gi.groups?.[0]?.items
-          if(flatItems?.length) for(const {sec,idx,code} of flatItems) renderSecEntry(sec,idx,sub,code)
-          else secs.forEach((sec,idx)=>renderSecEntry(sec,idx,sub))
+          if(flatItems?.length) for(const {sec,idx,code} of flatItems) renderSecEntry(sec,idx,sub,code,'all')
+          else secs.forEach((sec,idx)=>renderSecEntry(sec,idx,sub,'','all'))
         }
         liveKids.filter(c=>!rendered.has(c.id)).forEach(c=>add(c,sub))
       } else {
@@ -1443,7 +1511,10 @@ function textBlock(m,n) {
         mark.oncontextmenu=event=>{
           event.preventDefault()
           event.stopPropagation()
-          const actions=[]
+          const selTxt=String(window.getSelection?.()?.toString()||'').trim()
+          const actions=[
+            {label:selTxt?'复制选中文本':'复制高亮文字',onClick:()=>copy(selTxt||mark.textContent||'')}
+          ]
           for(const t of asked) {
             actions.push({label:'进入追问：'+F.cut(t.title,16),onClick:()=>openNode(t)})
             actions.push({label:'删除追问标记'+(asked.length>1?'：'+F.cut(t.title,12):''),danger:true,onClick:()=>cancelBranchMark(t)})
@@ -2375,8 +2446,28 @@ function closePopover() {
   openPop.pop.remove()
   document.removeEventListener('pointerdown',openPop.outside,true)
   document.removeEventListener('keydown',openPop.key,true)
-  openPop.anchor.setAttribute('aria-expanded','false')
+  openPop.anchor?.setAttribute?.('aria-expanded','false')
   openPop=null
+}
+function popoverAt(x,y,items,cls='') {
+  closePopover()
+  const pop=el('div','popover '+cls)
+  pop.setAttribute('role','menu')
+  pop.append(...items)
+  ;(document.querySelector('dialog[open]')||document.body).append(pop)
+  const place=()=>{
+    const w=pop.offsetWidth, h=pop.offsetHeight
+    pop.style.left=Math.max(8,Math.min(Math.round(x),innerWidth-w-8))+'px'
+    pop.style.top=Math.max(8,Math.min(Math.round(y),innerHeight-h-8))+'px'
+  }
+  place()
+  const outside=e=>{if(!pop.contains(e.target)) closePopover()}
+  const key=e=>{if(e.key==='Escape'){e.stopPropagation();e.preventDefault();closePopover()}}
+  document.addEventListener('pointerdown',outside,true)
+  document.addEventListener('keydown',key,true)
+  openPop={pop,anchor:null,outside,key,place}
+  pop.querySelector('.option.on,.option,input')?.focus({preventScroll:true})
+  return pop
 }
 function popover(anchor,items,cls='') {
   const again=openPop?.anchor===anchor
@@ -6063,6 +6154,13 @@ document.onkeydown=e=>{
     if(matchMedia('(max-width:1080px)').matches) document.body.classList.add('showNav')
     $('#search').focus()
   }
+  if((e.metaKey||e.ctrlKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='z'&&!e.target.matches?.('input,textarea,select,[contenteditable]')&&topicTab) {
+    const cur=active()
+    const root=cur?chain(cur)[0]:null
+    if(root?.study&&Study.undoOutlineMove?.(root)) {
+      e.preventDefault()
+    }
+  }
 }
 ;(function setupNavResizer(){
   const savedNav=Number(localStorage.getItem('forklearn-nav-px'))
@@ -6091,6 +6189,145 @@ document.onkeydown=e=>{
 })()
 init()
 loadConfig()
+if($('#tree')&&Study.bindOutlineDrag) {
+  Study.bindOutlineDrag($('#tree'),{
+    getScrollEl:el0=>el0,
+    expandGroup:(topicId,groupKey)=>{
+      const k=topicId+'::'+groupKey
+      if(!closedGroups.has(k)) return false
+      closedGroups.delete(k)
+      tree()
+      return true
+    },
+    onAfterMove:(topicId,targetGroupKey)=>{
+      if(targetGroupKey) closedGroups.delete(topicId+'::'+targetGroupKey)
+    }
+  })
+}
+;(function setupUniversalCopyContextMenu(){
+  const isMac=/Mac|iPhone|iPad/i.test(navigator.platform||navigator.userAgent||'')
+  const isEditableInput=el0=>{
+    if(!el0) return false
+    if(el0.isContentEditable) return true
+    if(el0.tagName==='TEXTAREA') return true
+    if(el0.tagName==='INPUT') {
+      const t=(el0.type||'text').toLowerCase()
+      return !['button','submit','reset','checkbox','radio','file','range','color','image','hidden'].includes(t)
+    }
+    return false
+  }
+  const pasteIntoEditable=async target=>{
+    try {
+      const txt=await navigator.clipboard?.readText?.()
+      if(typeof txt==='string') {
+        target.focus()
+        if(typeof target.setRangeText==='function') {
+          const st=target.selectionStart??target.value.length
+          const en=target.selectionEnd??st
+          target.setRangeText(txt,st,en,'end')
+          target.dispatchEvent(new Event('input',{bubbles:true}))
+          return
+        }
+        document.execCommand('insertText',false,txt)
+        return
+      }
+    } catch {}
+    try {
+      target.focus()
+      if(document.execCommand('paste')) return
+    } catch {}
+    notice('请按 '+(isMac?'⌘V':'Ctrl+V')+' 粘贴')
+  }
+  document.addEventListener('contextmenu',e=>{
+    if(e.defaultPrevented) return
+    const target=e.target instanceof Element?e.target:null
+    if(!target) return
+    const selNow=String(window.getSelection?.()?.toString()||'').trim()
+
+    // 1. Right-click on a PDF/PPT slide (.sectionPage .paper where left-drag is box-select) -> offer Copy Page Text everywhere!
+    const paperEl=target.closest?.('.learning .paper, .sectionPage .paperFrame')
+    if(paperEl&&!selNow) {
+      const info=Study.pageTextForElement?.(paperEl)
+      if(info?.text) {
+        e.preventDefault()
+        popoverAt(e.clientX,e.clientY,[
+          option('复制第 '+info.pageNum+' 页文字',F.cut(info.text.replace(/\s+/g,' '),34),false,()=>{closePopover();copy(info.text)})
+        ],'textMenu')
+        return
+      }
+    }
+
+    // 2. For Electron desktop shells without native context-menu (e.g. v1.0.0-v1.0.7 upgraded via .flpatch),
+    //    provide a complete right-click Copy / Cut / Paste / Select All / Copy Code / Copy Link menu everywhere!
+    const isElectron=/Electron/i.test(navigator.userAgent||'')
+    if(!isElectron||window.__forklearnNativeContextMenu) return
+
+    const items=[]
+    const editEl=isEditableInput(target)?target:target.closest?.('textarea,input,[contenteditable="true"]')
+    if(editEl&&isEditableInput(editEl)) {
+      const editable=!editEl.readOnly&&!editEl.disabled
+      const cutStart=typeof editEl.selectionStart==='number'?editEl.selectionStart:null
+      const cutEnd=typeof editEl.selectionEnd==='number'?editEl.selectionEnd:null
+      let editSel=selNow
+      if(!editSel&&cutStart!==null&&cutEnd!==null&&cutEnd>cutStart) {
+        editSel=String(editEl.value||'').slice(cutStart,cutEnd)
+      }
+      if(editSel&&editable) {
+        items.push(option('剪切','',false,()=>{
+          closePopover()
+          copy(editSel)
+          editEl.focus()
+          if(typeof editEl.setRangeText==='function'&&cutStart!==null&&cutEnd!==null&&cutEnd>cutStart) {
+            editEl.setRangeText('',cutStart,cutEnd,'end')
+            editEl.dispatchEvent(new Event('input',{bubbles:true}))
+          } else {
+            document.execCommand('delete')
+          }
+        }))
+      }
+      if(editSel) items.push(option('复制','',false,()=>{closePopover();copy(editSel)}))
+      if(editable) items.push(option('粘贴','',false,()=>{closePopover();pasteIntoEditable(editEl)}))
+      items.push(option('全选','',false,()=>{
+        closePopover()
+        editEl.focus()
+        if(typeof editEl.select==='function') editEl.select()
+        else document.execCommand('selectAll')
+      }))
+    } else {
+      if(selNow) {
+        items.push(option('复制','',false,()=>{closePopover();copy(selNow)}))
+      }
+      const linkEl=target.closest?.('a[href]')
+      if(linkEl&&/^https?:\/\//i.test(linkEl.href||'')) {
+        items.push(option('复制链接地址',F.cut(linkEl.href,38),false,()=>{closePopover();copy(linkEl.href)}))
+      }
+      const preEl=target.closest?.('pre')
+      if(preEl) {
+        const codeTxt=(preEl.querySelector('code')||preEl).textContent||''
+        if(codeTxt.trim()) items.push(option('复制代码块','',false,()=>{closePopover();copy(codeTxt)}))
+      }
+      const cardEl=target.closest?.('.msg .text, .quizCard, .noteCard, .briefCard, .cramSheetBody, .mapExcerpt, dialog[open] #body')
+      if(cardEl) {
+        const cardTxt=String(cardEl.innerText||cardEl.textContent||'').trim()
+        if(!selNow&&cardTxt) {
+          items.push(option('复制本段内容','',false,()=>{closePopover();copy(cardTxt)}))
+        }
+        items.push(option('全选本段','',false,()=>{
+          closePopover()
+          const range=document.createRange()
+          range.selectNodeContents(cardEl)
+          const sel=window.getSelection()
+          sel?.removeAllRanges()
+          sel?.addRange(range)
+        }))
+      }
+    }
+    if(items.length) {
+      e.preventDefault()
+      popoverAt(e.clientX,e.clientY,items,'textMenu')
+    }
+  })
+})()
 ;(function setupDeepLinkImport(){
   let lastHandled={url:'',at:0}
   function handleIncomingDeepLink(rawUrl){

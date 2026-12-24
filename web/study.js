@@ -11387,44 +11387,46 @@ const Study=(()=>{
     for(const it of ensureQuestionBank(s).items){
       if(it.category==='exam'&&it.sectionId)examCntBySec.set(it.sectionId,(examCntBySec.get(it.sectionId)||0)+1)
     }
-    const buildCompactRow=(c,i,secCode)=>{
+    const buildCompactRow=(c,i,secCode,groupKey='all')=>{
       const n=chapterOf(r,c),busy=n&&pending.has(n),queued=busy&&isNodeQueued(n),isTaught=wasTaught(n)
-      const move=delta=>{items.splice(i,1);items.splice(i+delta,0,c);save();refresh(r,1);tree()}
       const code=secCode||gi.codes.get(c.id)||L.formatSectionCode(items,s.docs,c)
+      const cleanTitle=L.cleanSectionDisplayTitle(c.title,code)
       const dObj=c.doc?doc(s,c.doc):null
       const sp=dObj?formatPageSpan(dObj,c.start,c.end):''
       const examCnt=examCntBySec.get(c.id)||0
+      const justMoved=isJustMoved('sec:'+c.id)
 
-      const rowEl=box('compactOutlineRow'+(c.important?' isImportantSection':''))
+      const rowEl=box('compactOutlineRow'+(c.important?' isImportantSection':'')+(justMoved?' justMovedRow':''))
+      rowEl.dataset.topicId=r.id
+      rowEl.dataset.dragKind='section'
+      rowEl.dataset.secId=c.id
+      rowEl.dataset.groupKey=groupKey
+      rowEl.dataset.dragTitle=cleanTitle
+      rowEl.dataset.dragCode=code
+      rowEl.oncontextmenu=e=>{
+        e.preventDefault()
+        e.stopPropagation()
+        openSectionMenu({x:e.clientX,y:e.clientY},r,c)
+      }
+
+      const grip=el('span','dragGrip','⋮⋮')
+      grip.dataset.dragHandle='1'
+      grip.title='拖动排序或跨章移动'
+
       const mainBtn=el('button','compactOutlineMain')
       mainBtn.type='button'
       mainBtn.append(
+        grip,
         el('span','outlineIdxBadge',code),
-        el('span','compactOutlineTitle',L.cleanSectionDisplayTitle(c.title,code)),
+        el('span','compactOutlineTitle',cleanTitle),
         ...(c.weight==='必考'?[el('span','chapterState tagFocus','必考')]:c.weight==='不考'?[el('span','chapterState','不考')]:[]),
         ...(sp?[el('span','compactOutlineSpan',sp)]:[]),
         ...(busy?[el('span','chapterState '+(queued?'state-queued':'state-busy'),queued?'排队中':'生成中')]:isTaught?[el('span','chapterState state-taught','已讲')]:[])
       )
-      mainBtn.title='打开本节：'+c.title
+      mainBtn.title='打开本节：'+c.title+'（可拖动排序或右键移动）'
       mainBtn.onclick=()=>viewSection(r,c.id)
 
-      const moreBtn=button('more','',()=>{
-        popover(moreBtn,[
-          option('编辑章节与页码','修改标题、所属大章、页码或知识点',false,()=>{closePopover();editSection(r,c)}),
-          option('本节补充要求','为此节单独附加讲解或出题要求',false,()=>{
-            closePopover()
-            const a=input('讲解要求',extraFor(r,'teach:'+c.id),true)
-            const q=input('习题要求',extraFor(r,'quiz:'+c.id),true)
-            modal('本节补充要求',[hint('讲解补充要求'),a,hint('习题补充要求'),q],'保存',()=>{
-              u.extras??={}
-              u.extras['teach:'+c.id]=a.value;u.extras['quiz:'+c.id]=q.value
-              refresh(r,1);render()
-            })
-          }),
-          ...(i?[option('上移一节','',false,()=>{closePopover();move(-1)})]:[]),
-          ...(i+1<items.length?[option('下移一节','',false,()=>{closePopover();move(1)})]:[])
-        ],'textMenu')
-      },'outlineMoreBtn','编辑或移动此节')
+      const moreBtn=button('more','',()=>openSectionMenu(moreBtn,r,c),'outlineMoreBtn','移动或编辑此节')
 
       const acts=box('compactOutlineActs',
         ...(examCnt?[btn('真题 '+examCnt,()=>openPractice(r,c,'exam'),'chipBtn')]:[]),
@@ -11442,28 +11444,900 @@ const Study=(()=>{
     if(gi.grouped){
       u.closedOutlineGroups??=new Set()
       for(const grp of gi.groups){
-        const det=el('details','outlineChapterGroup')
-        det.open=!u.closedOutlineGroups.has(grp.key)
-        det.ontoggle=()=>{if(det.open)u.closedOutlineGroups.delete(grp.key);else u.closedOutlineGroups.add(grp.key)}
+        const isOpen=!u.closedOutlineGroups.has(grp.key)
+        const det=el('details','outlineChapterGroup'+(isJustMoved('grp:'+grp.key)?' justMovedRow':''))
+        det.open=isOpen
+        det.dataset.groupKey=grp.key
+        det.ontoggle=()=>{
+          if(det.open)u.closedOutlineGroups.delete(grp.key);else u.closedOutlineGroups.add(grp.key)
+          sum.dataset.groupClosed=det.open?'0':'1'
+        }
         const sum=el('summary','outlineGroupHead')
+        sum.dataset.topicId=r.id
+        sum.dataset.dragKind='group'
+        sum.dataset.groupKey=grp.key
+        sum.dataset.groupClosed=isOpen?'0':'1'
+        sum.dataset.dragTitle=grp.title
+        sum.dataset.dragCode='章'
+        sum.oncontextmenu=e=>{
+          e.preventDefault()
+          e.stopPropagation()
+          openChapterMenu({x:e.clientX,y:e.clientY},r,grp,{surface:'outline'})
+        }
         const grpSecs=grp.items.map(x=>x.sec)
         const grpTaught=grpSecs.filter(c=>wasTaught(chapterOf(r,c))).length
         const grpUntaught=grpSecs.filter(c=>{const ch=chapterOf(r,c);return !wasTaught(ch)&&!(ch&&pending.has(ch))})
-        const sumLeft=box('outlineGroupTitleWrap',el('strong','outlineGroupTitle',grp.title),el('span','outlineCountMeta',grpSecs.length+' 节 · 已讲 '+grpTaught+'/'+grpSecs.length))
+        const grpGrip=el('span','dragGrip','⋮⋮')
+        grpGrip.dataset.dragHandle='1'
+        grpGrip.title='拖动调整大章顺序'
+        const sumLeft=box('outlineGroupTitleWrap',grpGrip,el('strong','outlineGroupTitle',grp.title),el('span','outlineCountMeta',grpSecs.length+' 节 · 已讲 '+grpTaught+'/'+grpSecs.length))
+        const grpMore=button('more','',e=>{
+          e.preventDefault()
+          e.stopPropagation()
+          openChapterMenu(grpMore,r,grp,{surface:'outline'})
+        },'outlineMoreBtn','移动或重命名此大章')
         const sumActs=box('outlineGroupActs',
           btn('本章习题',e=>{e.preventDefault();e.stopPropagation();openCoursePractice(r,{mode:'chapter',groupKey:grp.key,sectionIds:grpSecs.map(x=>x.id)})},'chipBtn'),
-          ...(grpUntaught.length&&!u.batchTeaching?[btn('生成本章 ('+grpUntaught.length+')',e=>{e.preventDefault();e.stopPropagation();openTeachPrefsModal(r,null,null,{mode:'batch',targetSections:grpSecs})},'chipBtn')]:[])
+          ...(grpUntaught.length&&!u.batchTeaching?[btn('生成本章 ('+grpUntaught.length+')',e=>{e.preventDefault();e.stopPropagation();openTeachPrefsModal(r,null,null,{mode:'batch',targetSections:grpSecs})},'chipBtn')]:[]),
+          grpMore
         )
         sum.append(sumLeft,sumActs)
         const grpBody=box('outlineGroupBody')
-        for(const {sec,idx,code} of grp.items)grpBody.append(buildCompactRow(sec,idx,code))
+        for(const {sec,idx,code} of grp.items)grpBody.append(buildCompactRow(sec,idx,code,grp.key))
         det.append(sum,grpBody)
         listWrap.append(det)
       }
     }else{
-      items.forEach((c,i)=>listWrap.append(buildCompactRow(c,i,gi.codes.get(c.id))))
+      items.forEach((c,i)=>listWrap.append(buildCompactRow(c,i,gi.codes.get(c.id),'all')))
     }
+    bindOutlineDrag(listWrap,{
+      getScrollEl:el0=>el0.closest('.studyBody')||el0,
+      expandGroup:(_topicId,groupKey)=>{
+        const det=[...listWrap.querySelectorAll('.outlineChapterGroup')].find(x=>x.dataset.groupKey===groupKey)
+        if(!det||det.open)return false
+        u.closedOutlineGroups?.delete(groupKey)
+        det.open=true
+        const sm=det.querySelector(':scope > .outlineGroupHead')
+        if(sm)sm.dataset.groupClosed='0'
+        return true
+      },
+      onAfterMove:(_topicId,targetGroupKey)=>{
+        if(targetGroupKey)u.closedOutlineGroups?.delete(targetGroupKey)
+      }
+    })
     b.append(listWrap)
+  }
+
+  // ---- Manual Outline Reordering: Undoable Mutations, Move-To Dialogs, Context Menus & Zero-Reflow Pointer Drag ----
+  let justMovedState={key:'',until:0}
+  function markJustMoved(key){
+    justMovedState={key:String(key||''),until:Date.now()+950}
+  }
+  function isJustMoved(key){
+    return !!key&&justMovedState.key===key&&Date.now()<justMovedState.until
+  }
+  function openMenuAt(anchorOrPoint,items,cls='textMenu'){
+    if(anchorOrPoint&&typeof anchorOrPoint.getBoundingClientRect==='function')return popover(anchorOrPoint,items,cls)
+    if(typeof popoverAt==='function'&&anchorOrPoint&&Number.isFinite(anchorOrPoint.x)&&Number.isFinite(anchorOrPoint.y)){
+      return popoverAt(anchorOrPoint.x,anchorOrPoint.y,items,cls)
+    }
+    return null
+  }
+  function captureOutlineSnap(s){
+    return (s?.sections||[]).map(c=>({id:c.id,group:c.group}))
+  }
+  function restoreOutlineSnap(r,snap){
+    const s=r?.study
+    if(!s||!Array.isArray(snap)||!snap.length)return false
+    const byId=new Map(s.sections.map(c=>[c.id,c]))
+    const next=[]
+    const seen=new Set()
+    for(const item of snap){
+      const cur=byId.get(item.id)
+      if(!cur)continue
+      seen.add(cur.id)
+      if(item.group)cur.group=item.group;else delete cur.group
+      next.push(cur)
+    }
+    for(const cur of s.sections)if(!seen.has(cur.id))next.push(cur)
+    s.sections=next
+    return true
+  }
+  function syncAfterOutlineEdit(r,{targetGroupKey='',expandSidebarGroup=null,movedKey=''}={}){
+    const u=ui(r)
+    if(targetGroupKey){
+      u.closedOutlineGroups?.delete(targetGroupKey)
+      if(typeof expandSidebarGroup==='function')expandSidebarGroup(r.id,targetGroupKey)
+      else if(typeof closedGroups!=='undefined')closedGroups.delete(r.id+'::'+targetGroupKey)
+    }
+    if(movedKey)markJustMoved(movedKey)
+    save()
+    if(u.tab===1||u.tab===2)refresh(r,u.tab)
+    if(typeof tree==='function')tree()
+    if(typeof view!=='undefined'&&view==='map'&&typeof render==='function')render()
+    refreshRightDrawer()
+  }
+  function applyOutlineMutation(r,nextSections,toastMsg,{targetGroupKey='',expandSidebarGroup=null,movedKey='',recordUndo=true,extraActions=null}={}){
+    const s=r?.study,u=ui(r)
+    if(!s||!Array.isArray(nextSections))return false
+    const beforeSnap=captureOutlineSnap(s)
+    // Preserve live object identities while updating array order and group fields cleanly
+    const byId=new Map(s.sections.map(c=>[c.id,c]))
+    const merged=[]
+    for(const nxt of nextSections){
+      const orig=byId.get(nxt.id)
+      if(orig){
+        if(nxt.group)orig.group=nxt.group;else delete orig.group
+        merged.push(orig)
+      }else{
+        merged.push(nxt)
+      }
+    }
+    s.sections=merged
+    if(recordUndo){
+      u.outlineUndoStack??=[]
+      u.outlineUndoStack.push({snap:beforeSnap,label:toastMsg})
+      if(u.outlineUndoStack.length>20)u.outlineUndoStack.shift()
+    }
+    syncAfterOutlineEdit(r,{targetGroupKey,expandSidebarGroup,movedKey})
+    const undoFn=()=>{
+      if(!restoreOutlineSnap(r,beforeSnap))return
+      if(u.outlineUndoStack?.length){
+        const idx=u.outlineUndoStack.findLastIndex(x=>x.snap===beforeSnap)
+        if(idx>=0)u.outlineUndoStack.splice(idx,1)
+      }
+      syncAfterOutlineEdit(r,{movedKey})
+      notice('已撤销上次目录调整')
+    }
+    if(toastMsg)notice(toastMsg,recordUndo?undoFn:undefined,extraActions)
+    return true
+  }
+  function undoOutlineMove(r){
+    const u=r?.study?ui(r):null
+    if(!u?.outlineUndoStack?.length)return false
+    const last=u.outlineUndoStack.pop()
+    if(!restoreOutlineSnap(r,last.snap))return false
+    syncAfterOutlineEdit(r)
+    notice('已撤销：'+(last.label||'目录调整'))
+    return true
+  }
+  function moveSection(r,sectionId,target,opts={}){
+    const s=r?.study
+    if(!s||!s.sections?.length||!L.moveSectionInOutline)return false
+    const sec=s.sections.find(c=>c.id===sectionId)
+    if(!sec)return false
+    const giBefore=getGroupedChapters(r)
+    const oldCode=giBefore.codes.get(sec.id)||''
+    const secLabel=(oldCode?oldCode+' ':'')+L.cleanSectionDisplayTitle(sec.title,oldCode)
+    const res=L.moveSectionInOutline(s.sections,s.docs,sectionId,target)
+    if(!res.changed)return false
+    let msg='已调整「'+F.cut(secLabel,28)+'」位置'
+    if(target?.kind==='section'){
+      const dstSec=s.sections.find(c=>c.id===target.sectionId)
+      const dstCode=dstSec?(giBefore.codes.get(dstSec.id)||''):''
+      const dstLabel=dstSec?((dstCode?dstCode+' ':'')+L.cleanSectionDisplayTitle(dstSec.title,dstCode)):''
+      if(dstLabel)msg='已将「'+F.cut(secLabel,22)+'」移至「'+F.cut(dstLabel,22)+'」'+(target.position==='after'?'之后':'之前')
+    }else if(target?.kind==='newGroup'){
+      const gName=res.toGroup||target.title||''
+      if(gName)msg='已新建大章「'+F.cut(gName,24)+'」'
+    }else if(target?.kind==='group'){
+      const gName=res.toGroup||''
+      if(gName)msg='已将「'+F.cut(secLabel,22)+'」移入「'+F.cut(gName,22)+'」'+(target.position==='start'?'开头':'末尾')
+    }
+    const extraActions=target?.kind==='newGroup'&&res.targetGroupKey
+      ?[{label:'重命名',run:()=>{
+        const giNow=getGroupedChapters(r)
+        const gObj=giNow.groups.find(g=>g.key===res.targetGroupKey)
+        if(gObj)openRenameChapterModal(r,gObj)
+      }}]
+      :null
+    return applyOutlineMutation(r,res.sections,msg,{
+      targetGroupKey:res.targetGroupKey||'',
+      expandSidebarGroup:opts.expandSidebarGroup||null,
+      movedKey:target?.kind==='newGroup'&&res.targetGroupKey?('grp:'+res.targetGroupKey):('sec:'+sectionId),
+      extraActions
+    })
+  }
+  function moveChapterGroup(r,sourceGroupKey,targetGroupKey,position='before'){
+    const s=r?.study
+    if(!s||!s.sections?.length||!L.moveChapterGroupInOutline)return false
+    const giBefore=getGroupedChapters(r)
+    const srcGrp=giBefore.groups.find(g=>g.key===sourceGroupKey||g.title===sourceGroupKey)
+    const dstGrp=giBefore.groups.find(g=>g.key===targetGroupKey||g.title===targetGroupKey)
+    const res=L.moveChapterGroupInOutline(s.sections,s.docs,sourceGroupKey,targetGroupKey,position)
+    if(!res.changed)return false
+    const msg='已将「'+F.cut(srcGrp?.title||'大章',22)+'」移至「'+F.cut(dstGrp?.title||'目标章',22)+'」'+(position==='after'?'之后':'之前')
+    return applyOutlineMutation(r,res.sections,msg,{movedKey:'grp:'+(srcGrp?.key||sourceGroupKey)})
+  }
+  function renameChapterGroup(r,groupKey,newTitle){
+    const s=r?.study,u=ui(r)
+    if(!s||!s.sections?.length||!L.renameChapterGroupInOutline)return false
+    const res=L.renameChapterGroupInOutline(s.sections,s.docs,groupKey,newTitle)
+    if(!res.changed)return false
+    if(u.closedOutlineGroups?.has(groupKey)){
+      u.closedOutlineGroups.delete(groupKey)
+      u.closedOutlineGroups.add(res.newGroupKey)
+    }
+    if(typeof closedGroups!=='undefined'&&closedGroups.has(r.id+'::'+groupKey)){
+      closedGroups.delete(r.id+'::'+groupKey)
+      closedGroups.add(r.id+'::'+res.newGroupKey)
+    }
+    return applyOutlineMutation(r,res.sections,'已将大章重命名为「'+F.cut(res.title,28)+'」',{movedKey:'grp:'+res.newGroupKey})
+  }
+  function openRenameChapterModal(r,grp){
+    const nameIn=input('大章名称（如：第二章 内存管理）',grp.title||'')
+    modal('重命名大章',[hint('修改后将同步更新本章全部 '+grp.items.length+' 个小节的归属大章；若与已有大章同名则自动合并。'),nameIn],'保存',()=>{
+      if(!nameIn.value.trim())throw Error('请输入大章名称')
+      renameChapterGroup(r,grp.key,nameIn.value.trim())
+    })
+  }
+  function openMoveSectionModal(r,sec){
+    const s=r?.study
+    if(!s||!sec)return
+    const gi=getGroupedChapters(r)
+    const curCode=gi.codes.get(sec.id)||''
+    const curTitle=L.cleanSectionDisplayTitle(sec.title,curCode)
+    const curGrp=gi.groups.find(g=>g.items.some(it=>it.sec.id===sec.id))||gi.groups[0]
+    let selectedGroupKey=curGrp?.key||'all'
+    let newGroupMode=false
+    let selectedTarget=null
+
+    const infoLine=box('moveModalCurrent',
+      el('span','moveModalBadge',curCode||'节'),
+      el('strong','',curTitle),
+      ...(curGrp?.title?[el('span','moveModalCurGrp','当前：'+curGrp.title)]:[])
+    )
+
+    const wrap=box('movePickerWrap')
+    const newGrpInput=input('输入新建大章名称（例如：第四章 专题补充）','')
+    newGrpInput.hidden=true
+
+    const grpCol=box('movePickerCol')
+    const grpTitle=el('div','movePickerLabel',gi.grouped?'1. 选择目标大章（无需先展开目录）':'1. 目标分组')
+    const grpSearch=gi.groups.length>=8?input('筛选大章…',''):null
+    const grpList=box('movePickerList')
+    grpCol.append(grpTitle,...(grpSearch?[grpSearch]:[]),grpList,newGrpInput)
+
+    const posCol=box('movePickerCol')
+    const posTitle=el('div','movePickerLabel','2. 选择插入位置')
+    const posList=box('movePickerList')
+    posCol.append(posTitle,posList)
+
+    const previewEl=el('div','movePickerPreview','')
+    wrap.append(infoLine,box('movePickerGrid',grpCol,posCol),previewEl)
+
+    const updatePreview=()=>{
+      if(newGroupMode){
+        const nm=newGrpInput.value.trim()
+        previewEl.textContent=nm
+          ?('将「'+(curCode?curCode+' ':'')+curTitle+'」移入新建大章「'+nm+'」')
+          :'请在左侧输入新建大章名称'
+        return
+      }
+      if(!selectedTarget){
+        previewEl.textContent='请选择目标插入位置'
+        return
+      }
+      previewEl.textContent=selectedTarget.preview
+    }
+
+    const renderPositions=()=>{
+      posList.replaceChildren()
+      if(newGroupMode){
+        selectedTarget={kind:'newGroup',position:'end',preview:''}
+        posList.append(el('div','movePickerEmpty','将作为新建大章的第 1 节放入'))
+        updatePreview()
+        return
+      }
+      const grp=gi.groups.find(g=>g.key===selectedGroupKey)||gi.groups[0]
+      if(!grp)return
+      const others=grp.items.filter(it=>it.sec.id!==sec.id)
+      const choices=[]
+      const grpName=grp.title||'当前大纲'
+      choices.push({
+        key:'start',
+        title:gi.grouped?'置于本章开头（第 1 节）':'置于大纲最前（第 1 节）',
+        sub:others[0]?('位于 '+others[0].code+' '+L.cleanSectionDisplayTitle(others[0].sec.title,others[0].code)+' 之前'):'成为唯一一节',
+        target:others[0]?{kind:'section',sectionId:others[0].sec.id,position:'before'}:{kind:'group',groupKey:grp.key,position:'start'},
+        preview:'将「'+(curCode?curCode+' ':'')+curTitle+'」移至「'+grpName+'」开头'
+      })
+      for(const it of others){
+        const tTitle=L.cleanSectionDisplayTitle(it.sec.title,it.code)
+        choices.push({
+          key:'after:'+it.sec.id,
+          title:'移至 '+it.code+' '+tTitle+' 之后',
+          sub:'',
+          target:{kind:'section',sectionId:it.sec.id,position:'after'},
+          preview:'将「'+(curCode?curCode+' ':'')+curTitle+'」移至「'+(grp.title?grp.title+' · ':'')+it.code+' '+tTitle+'」之后'
+        })
+      }
+      // Default to end of target chapter (most common when moving across chapters)
+      let pickedKey=choices[choices.length-1]?.key||'start'
+      const selectChoice=ch=>{
+        pickedKey=ch.key
+        selectedTarget={...ch.target,preview:ch.preview}
+        for(const b0 of posList.querySelectorAll('.movePickerItem'))b0.classList.toggle('on',b0.dataset.choiceKey===pickedKey)
+        updatePreview()
+      }
+      for(const ch of choices){
+        const b0=el('button','movePickerItem'+(ch.key===pickedKey?' on':''))
+        b0.type='button'
+        b0.dataset.choiceKey=ch.key
+        b0.append(el('span','movePickerItemTitle',ch.title),...(ch.sub?[el('span','movePickerItemSub',ch.sub)]:[]))
+        b0.onclick=()=>selectChoice(ch)
+        posList.append(b0)
+      }
+      const def=choices.find(c=>c.key===pickedKey)||choices[0]
+      if(def)selectedTarget={...def.target,preview:def.preview}
+      updatePreview()
+    }
+
+    const renderGroups=()=>{
+      grpList.replaceChildren()
+      const q=(grpSearch?.value||'').trim().toLowerCase()
+      for(const g of gi.groups){
+        const label=g.title||'当前大纲（全部小节）'
+        if(q&&!label.toLowerCase().includes(q))continue
+        const isCur=g.key===curGrp?.key
+        const b0=el('button','movePickerItem'+(!newGroupMode&&g.key===selectedGroupKey?' on':''))
+        b0.type='button'
+        b0.append(
+          el('span','movePickerItemTitle',label),
+          el('span','movePickerItemSub',g.items.length+' 节'+(isCur?' · 当前':'')+(g.key===selectedGroupKey&&!newGroupMode?'':''))
+        )
+        b0.onclick=()=>{
+          newGroupMode=false
+          newGrpInput.hidden=true
+          selectedGroupKey=g.key
+          renderGroups()
+          renderPositions()
+        }
+        grpList.append(b0)
+      }
+      const addBtn=el('button','movePickerItem isCreateGrp'+(newGroupMode?' on':''))
+      addBtn.type='button'
+      addBtn.append(el('span','movePickerItemTitle','+ 新建大章并移入…'),el('span','movePickerItemSub','创建一个新章节分组'))
+      addBtn.onclick=()=>{
+        newGroupMode=true
+        newGrpInput.hidden=false
+        renderGroups()
+        renderPositions()
+        requestAnimationFrame(()=>newGrpInput.focus())
+      }
+      grpList.append(addBtn)
+    }
+
+    if(grpSearch)grpSearch.oninput=renderGroups
+    newGrpInput.oninput=updatePreview
+    renderGroups()
+    renderPositions()
+
+    modal('移动小节至…',[wrap],'确认移动',()=>{
+      if(newGroupMode){
+        const title=newGrpInput.value.trim()
+        if(!title)throw Error('请输入新建大章的名称')
+        if(!moveSection(r,sec.id,{kind:'newGroup',title,position:'end'}))notice('当前已在该位置')
+        return
+      }
+      if(!selectedTarget)throw Error('请选择插入位置')
+      if(!moveSection(r,sec.id,selectedTarget))notice('当前已在该位置')
+    })
+  }
+  function openMoveChapterModal(r,groupKey){
+    const gi=getGroupedChapters(r)
+    if(!gi.grouped||gi.groups.length<2)return notice('当前课程只有一个大章，无需调整大章顺序')
+    const srcGrp=gi.groups.find(g=>g.key===groupKey||g.title===groupKey)
+    if(!srcGrp)return
+    const others=gi.groups.filter(g=>g.key!==srcGrp.key)
+    const choices=[
+      {
+        key:'first',
+        title:'移至大纲最前（第 1 章）',
+        sub:'位于「'+others[0].title+'」之前',
+        targetKey:others[0].key,
+        position:'before'
+      },
+      ...others.map(g=>({
+        key:'after:'+g.key,
+        title:'移至「'+g.title+'」之后',
+        sub:'含 '+g.items.length+' 节',
+        targetKey:g.key,
+        position:'after'
+      }))
+    ]
+    let picked=choices[0]
+    const infoLine=box('moveModalCurrent',
+      el('span','moveModalBadge','大章'),
+      el('strong','',srcGrp.title),
+      el('span','moveModalCurGrp','共 '+srcGrp.items.length+' 节')
+    )
+    const list=box('movePickerList')
+    const previewEl=el('div','movePickerPreview','将「'+srcGrp.title+'」整体'+picked.title)
+    for(const ch of choices){
+      const b0=el('button','movePickerItem'+(ch===picked?' on':''))
+      b0.type='button'
+      b0.dataset.choiceKey=ch.key
+      b0.append(el('span','movePickerItemTitle',ch.title),el('span','movePickerItemSub',ch.sub))
+      b0.onclick=()=>{
+        picked=ch
+        for(const x of list.querySelectorAll('.movePickerItem'))x.classList.toggle('on',x.dataset.choiceKey===ch.key)
+        previewEl.textContent='将「'+srcGrp.title+'」整体'+ch.title
+      }
+      list.append(b0)
+    }
+    modal('移动大章至…',[box('movePickerWrap',infoLine,list,previewEl)],'确认移动',()=>{
+      if(!moveChapterGroup(r,srcGrp.key,picked.targetKey,picked.position))notice('当前已在该位置')
+    })
+  }
+  function openSectionMenu(anchorOrPoint,r,sec){
+    const s=r?.study,u=ui(r)
+    if(!s||!sec)return
+    const gi=getGroupedChapters(r)
+    const grp=gi.groups.find(g=>g.items.some(it=>it.sec.id===sec.id))
+    const localIdx=grp?grp.items.findIndex(it=>it.sec.id===sec.id):-1
+    const prevInGrp=localIdx>0?grp.items[localIdx-1].sec:null
+    const nextInGrp=grp&&localIdx>=0&&localIdx+1<grp.items.length?grp.items[localIdx+1].sec:null
+    const flatIdx=s.sections.findIndex(c=>c.id===sec.id)
+    const prevSec=prevInGrp||(flatIdx>0?s.sections[flatIdx-1]:null)
+    const nextSec=nextInGrp||(flatIdx>=0&&flatIdx+1<s.sections.length?s.sections[flatIdx+1]:null)
+    openMenuAt(anchorOrPoint,[
+      option('移动至…','跨章节或指定任意位置插入',false,()=>{closePopover();openMoveSectionModal(r,sec)}),
+      ...(prevSec?[option('上移一节','',false,()=>{closePopover();moveSection(r,sec.id,{kind:'section',sectionId:prevSec.id,position:'before'})})]:[]),
+      ...(nextSec?[option('下移一节','',false,()=>{closePopover();moveSection(r,sec.id,{kind:'section',sectionId:nextSec.id,position:'after'})})]:[]),
+      option('编辑章节与页码','修改标题、所属大章、页码或知识点',false,()=>{closePopover();editSection(r,sec)}),
+      option('本节补充要求','为此节单独附加讲解或出题要求',false,()=>{
+        closePopover()
+        const a=input('讲解要求',extraFor(r,'teach:'+sec.id),true)
+        const q=input('习题要求',extraFor(r,'quiz:'+sec.id),true)
+        modal('本节补充要求',[hint('讲解补充要求'),a,hint('习题补充要求'),q],'保存',()=>{
+          u.extras??={}
+          u.extras['teach:'+sec.id]=a.value;u.extras['quiz:'+sec.id]=q.value
+          refresh(r,1);render()
+        })
+      }),
+      option(sec.important?'取消重点标记':'标为重点章节','',false,()=>{
+        closePopover()
+        if(sec.important)delete sec.important;else sec.important=true
+        save();if(u.tab===1||u.tab===2)refresh(r,u.tab);if(typeof tree==='function')tree();refreshRightDrawer()
+      })
+    ],'textMenu')
+  }
+  function openChapterMenu(anchorOrPoint,r,grp,{surface='sidebar'}={}){
+    const s=r?.study,u=ui(r)
+    if(!s||!grp)return
+    const gi=getGroupedChapters(r)
+    const gIdx=gi.groups.findIndex(g=>g.key===grp.key)
+    const prevGrp=gIdx>0?gi.groups[gIdx-1]:null
+    const nextGrp=gIdx>=0&&gIdx+1<gi.groups.length?gi.groups[gIdx+1]:null
+    const setAllFold=collapse=>{
+      if(surface==='outline'){
+        u.closedOutlineGroups??=new Set()
+        if(collapse)gi.groups.forEach(g=>u.closedOutlineGroups.add(g.key))
+        else u.closedOutlineGroups.clear()
+        refresh(r,1)
+      }else if(typeof closedGroups!=='undefined'){
+        if(collapse)gi.groups.forEach(g=>closedGroups.add(r.id+'::'+g.key))
+        else gi.groups.forEach(g=>closedGroups.delete(r.id+'::'+g.key))
+        if(typeof tree==='function')tree()
+      }
+    }
+    openMenuAt(anchorOrPoint,[
+      ...(gi.groups.length>=2?[option('移动此大章至…','调整大章节在目录中的整体位置',false,()=>{closePopover();openMoveChapterModal(r,grp.key)})]:[]),
+      ...(prevGrp?[option('上移此大章','',false,()=>{closePopover();moveChapterGroup(r,grp.key,prevGrp.key,'before')})]:[]),
+      ...(nextGrp?[option('下移此大章','',false,()=>{closePopover();moveChapterGroup(r,grp.key,nextGrp.key,'after')})]:[]),
+      option('重命名大章','修改本章分组标题（同名将自动合并）',false,()=>{closePopover();openRenameChapterModal(r,grp)}),
+      option('展开全部大章','',false,()=>{closePopover();setAllFold(false)}),
+      option('折叠全部大章','',false,()=>{closePopover();setAllFold(true)})
+    ],'textMenu')
+  }
+
+  // Zero-reflow 60fps Pointer Drag-and-Drop controller for both Left Sidebar (#tree) and Outline tab (.outlineList).
+  // Caches target geometry ONCE in scroll-content coordinates when drag starts so pointermove never forces layout reflow.
+  function bindOutlineDrag(containerEl,opts={}){
+    if(!containerEl||containerEl._flOutlineDragBound)return
+    containerEl._flOutlineDragBound=true
+    let suppressClickUntil=0
+    containerEl.addEventListener('click',e=>{
+      if(Date.now()<suppressClickUntil){
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    },true)
+
+    containerEl.addEventListener('pointerdown',e=>{
+      if(e.button!==0)return
+      if(e.target.closest?.('button.rowAct,button.fold,button.outlineMoreBtn,button.chipBtn,input,textarea,select,[data-no-drag]'))return
+      const rowEl=e.target.closest?.('[data-drag-kind]')
+      if(!rowEl||!containerEl.contains(rowEl))return
+      const topicId=rowEl.dataset.topicId
+      const kind=rowEl.dataset.dragKind
+      const secId=rowEl.dataset.secId||''
+      const groupKey=rowEl.dataset.groupKey||''
+      const r=typeof find==='function'?find(topicId):null
+      if(!r?.study?.sections?.length)return
+      if(kind==='section'&&r.study.sections.length<2)return
+      if(kind==='group'){
+        const gi=getGroupedChapters(r)
+        if(!gi.grouped||gi.groups.length<2)return
+      }
+      const fromHandle=!!e.target.closest?.('[data-drag-handle]')
+      const dragTitle=rowEl.dataset.dragTitle||rowEl.textContent?.trim()?.slice(0,44)||''
+      const dragCode=rowEl.dataset.dragCode||(kind==='group'?'章':'')
+
+      const st={
+        pointerId:e.pointerId,
+        startX:e.clientX,
+        startY:e.clientY,
+        lastX:e.clientX,
+        lastY:e.clientY,
+        rowEl,topicId,kind,secId,groupKey,dragTitle,dragCode,fromHandle,
+        active:false,
+        scrollEl:null,
+        scrollRect:null,
+        targets:[],
+        groupBlocks:[],
+        dropPlan:null,
+        ghostEl:null,
+        lineEl:null,
+        lineLabelEl:null,
+        hlGroupEl:null,
+        hoverExpandKey:'',
+        hoverExpandTimer:0,
+        holdTimer:0,
+        rafId:0
+      }
+
+      const clearGroupHighlight=()=>{
+        if(st.hlGroupEl){st.hlGroupEl.classList.remove('isDropTargetGroup');st.hlGroupEl=null}
+      }
+      const clearExpandTimer=()=>{
+        if(st.hoverExpandTimer){clearTimeout(st.hoverExpandTimer);st.hoverExpandTimer=0}
+        st.hoverExpandKey=''
+      }
+
+      const measureTargets=()=>{
+        st.scrollEl=opts.getScrollEl?.(containerEl)||containerEl
+        st.scrollRect=st.scrollEl.getBoundingClientRect()
+        const baseTop=st.scrollEl.scrollTop
+        const sel=`[data-drag-kind][data-topic-id="${CSS.escape(topicId)}"]`
+        const els=[...containerEl.querySelectorAll(sel)]
+        const targets=[]
+        for(const node of els){
+          const rect=node.getBoundingClientRect()
+          if(rect.height<=0||rect.width<=0)continue
+          targets.push({
+            el:node,
+            kind:node.dataset.dragKind,
+            secId:node.dataset.secId||'',
+            groupKey:node.dataset.groupKey||'',
+            isClosed:node.dataset.groupClosed==='1',
+            title:node.dataset.dragTitle||'',
+            code:node.dataset.dragCode||'',
+            top:rect.top-st.scrollRect.top+baseTop,
+            bottom:rect.bottom-st.scrollRect.top+baseTop,
+            left:rect.left,
+            width:rect.width,
+            height:rect.height
+          })
+        }
+        st.targets=targets
+        // Precompute full vertical span for each chapter group (header + its visible child rows / <details> wrapper)
+        const blocks=[]
+        for(const t of targets){
+          if(t.kind!=='group')continue
+          let blockBottom=t.bottom
+          const det=t.el.closest?.('.outlineChapterGroup')
+          if(det){
+            const dr=det.getBoundingClientRect()
+            if(dr.height>0)blockBottom=Math.max(blockBottom,dr.bottom-st.scrollRect.top+baseTop)
+          }
+          for(const sub of targets){
+            if(sub.kind==='section'&&sub.groupKey===t.groupKey){
+              if(sub.bottom>blockBottom)blockBottom=sub.bottom
+            }
+          }
+          blocks.push({...t,blockTop:t.top,blockBottom})
+        }
+        st.groupBlocks=blocks
+      }
+
+      const showLine=(left,viewY,width,labelText,isNewChapter=false)=>{
+        if(!st.lineEl)return
+        const clampedY=Math.max(st.scrollRect.top+2,Math.min(st.scrollRect.bottom-2,viewY))
+        st.lineEl.hidden=false
+        st.lineEl.classList.toggle('isNewChapterLine',!!isNewChapter)
+        st.lineEl.style.width=Math.max(80,Math.round(width))+'px'
+        st.lineEl.style.transform=`translate3d(${Math.round(left)}px,${Math.round(clampedY)}px,0)`
+        if(st.lineLabelEl){
+          st.lineLabelEl.textContent=labelText||''
+          st.lineLabelEl.hidden=!labelText
+        }
+      }
+      const hideLine=()=>{if(st.lineEl)st.lineEl.hidden=true}
+
+      const computeHit=()=>{
+        if(!st.scrollEl||!st.scrollRect)return
+        const contentY=st.lastY-st.scrollRect.top+st.scrollEl.scrollTop
+        const outsideX=st.lastX<st.scrollRect.left-90||st.lastX>st.scrollRect.right+90
+        if(outsideX){
+          st.dropPlan=null;hideLine();clearGroupHighlight();clearExpandTimer()
+          return
+        }
+
+        if(st.kind==='group'){
+          clearGroupHighlight();clearExpandTimer()
+          const blocks=st.groupBlocks
+          if(!blocks.length){st.dropPlan=null;hideLine();return}
+          let target=blocks[blocks.length-1]
+          for(const b0 of blocks){
+            if(contentY<=b0.blockBottom){target=b0;break}
+          }
+          const mid=(target.blockTop+target.blockBottom)/2
+          const pos=contentY<mid?'before':'after'
+          const srcIdx=blocks.findIndex(b0=>b0.groupKey===st.groupKey)
+          const dstIdx=blocks.findIndex(b0=>b0.groupKey===target.groupKey)
+          const isNoop=target.groupKey===st.groupKey||(pos==='after'&&dstIdx===srcIdx-1)||(pos==='before'&&dstIdx===srcIdx+1)
+          if(isNoop){st.dropPlan=null;hideLine();return}
+          const viewY=(pos==='before'?target.blockTop:target.blockBottom)-st.scrollEl.scrollTop+st.scrollRect.top
+          const lbl='移至「'+F.cut(target.title,18)+'」'+(pos==='before'?'之前':'之后')
+          st.dropPlan={kind:'groupMove',sourceGroupKey:st.groupKey,targetGroupKey:target.groupKey,position:pos}
+          showLine(target.left,viewY,target.width,lbl)
+          return
+        }
+
+        // Section dragging: unified intra-chapter reorder + cross-chapter drop-into-group + cross-chapter exact insert
+        // + dragging to any inter-chapter boundary (top, between chapters, or bottom) promotes into a new chapter right there!
+        const list=st.targets
+        if(!list.length){st.dropPlan=null;hideLine();clearGroupHighlight();return}
+        const blocks=st.groupBlocks
+        const srcGrpSecCount=(()=>{
+          const lr=typeof find==='function'?find(st.topicId):null
+          if(!lr?.study)return 2
+          const giNow=getGroupedChapters(lr)
+          const g0=giNow.groups.find(g=>g.key===st.groupKey)
+          return g0?g0.items.length:2
+        })()
+        const newChapterTitle=st.dragTitle||'新建大章'
+        const proposeNewChapter=(left,viewY,width,{beforeGroupKey='',afterGroupKey='',label})=>{
+          // Avoid pointless rename-in-place when dragging a sole section onto the exact edge of its own chapter
+          const srcBlockIdx=blocks.findIndex(b0=>b0.groupKey===st.groupKey)
+          if(srcGrpSecCount<=1&&srcBlockIdx>=0){
+            if(beforeGroupKey&&beforeGroupKey===st.groupKey){st.dropPlan=null;hideLine();return}
+            if(afterGroupKey&&afterGroupKey===st.groupKey){st.dropPlan=null;hideLine();return}
+            if(beforeGroupKey&&blocks[srcBlockIdx+1]?.groupKey===beforeGroupKey){st.dropPlan=null;hideLine();return}
+            if(afterGroupKey&&blocks[srcBlockIdx-1]?.groupKey===afterGroupKey){st.dropPlan=null;hideLine();return}
+          }
+          st.dropPlan={kind:'newGroup',title:newChapterTitle,unique:true,...(beforeGroupKey?{beforeGroupKey}:{}),...(afterGroupKey?{afterGroupKey}:{})}
+          showLine(left,viewY,width,label,true)
+        }
+
+        // 1. Pulled clearly past the bottom of the last item -> create a new chapter at the very bottom!
+        const lastItem=list[list.length-1]
+        if(blocks.length>=2&&contentY>lastItem.bottom+6){
+          clearGroupHighlight();clearExpandTimer()
+          if(st.ghostEl){const h0=st.ghostEl.querySelector('.outlineDragHint');if(h0)h0.hidden=true}
+          const lastBlock=blocks[blocks.length-1]
+          const viewY=lastBlock.blockBottom-st.scrollEl.scrollTop+st.scrollRect.top
+          proposeNewChapter(lastBlock.left,viewY,lastBlock.width,{afterGroupKey:lastBlock.groupKey,label:'+ 在最下方新建大章'})
+          return
+        }
+
+        let target=lastItem
+        for(const t of list){
+          if(contentY<=t.bottom){target=t;break}
+        }
+        if(target.kind==='group'){
+          const rel=(contentY-target.top)/Math.max(1,target.height)
+          // Dropping into the middle band of another chapter header (collapsed or expanded) transfers straight into that chapter!
+          if(target.groupKey!==st.groupKey&&rel>=0.22&&rel<=0.78){
+            hideLine()
+            if(st.hlGroupEl!==target.el){
+              clearGroupHighlight()
+              st.hlGroupEl=target.el
+              st.hlGroupEl.classList.add('isDropTargetGroup')
+            }
+            st.dropPlan={kind:'group',groupKey:target.groupKey,position:'end',targetGroupKey:target.groupKey}
+            if(st.ghostEl){
+              const hintEl=st.ghostEl.querySelector('.outlineDragHint')
+              if(hintEl){hintEl.textContent='移入「'+F.cut(target.title,16)+'」';hintEl.hidden=false}
+            }
+            if(target.isClosed&&opts.expandGroup&&st.hoverExpandKey!==target.groupKey){
+              clearExpandTimer()
+              st.hoverExpandKey=target.groupKey
+              st.hoverExpandTimer=setTimeout(()=>{
+                if(!st.active)return
+                if(opts.expandGroup(st.topicId,target.groupKey)){
+                  requestAnimationFrame(()=>{if(st.active){measureTargets();computeHit()}})
+                }
+              },520)
+            }
+            return
+          }
+          clearGroupHighlight();clearExpandTimer()
+          if(st.ghostEl){const h0=st.ghostEl.querySelector('.outlineDragHint');if(h0)h0.hidden=true}
+          if(rel<0.22){
+            // Top boundary of a chapter header (or the gap between previous chapter and this chapter) -> create new chapter right here!
+            const gIdx=blocks.findIndex(g=>g.groupKey===target.groupKey)
+            const prevG=gIdx>0?blocks[gIdx-1]:null
+            const viewY=target.top-st.scrollEl.scrollTop+st.scrollRect.top
+            if(prevG){
+              proposeNewChapter(target.left,viewY,target.width,{
+                afterGroupKey:prevG.groupKey,
+                label:'+ 在此新建大章（位于「'+F.cut(prevG.title,10)+'」后）'
+              })
+            }else{
+              proposeNewChapter(target.left,viewY,target.width,{
+                beforeGroupKey:target.groupKey,
+                label:'+ 在最上方新建大章'
+              })
+            }
+            return
+          }
+          if(rel>0.78){
+            const viewY=target.bottom-st.scrollEl.scrollTop+st.scrollRect.top
+            if(target.isClosed){
+              // Bottom edge of a collapsed chapter -> boundary between this chapter and the next -> create new chapter here!
+              const gIdx=blocks.findIndex(g=>g.groupKey===target.groupKey)
+              const isLast=gIdx===blocks.length-1
+              proposeNewChapter(target.left,viewY,target.width,{
+                afterGroupKey:target.groupKey,
+                label:isLast?'+ 在最下方新建大章':('+ 在此新建大章（位于「'+F.cut(target.title,10)+'」后）')
+              })
+            }else{
+              // Bottom edge of an expanded chapter header -> right above its 1st section inside this chapter
+              st.dropPlan={kind:'group',groupKey:target.groupKey,position:'start',targetGroupKey:target.groupKey}
+              showLine(target.left,viewY,target.width,'移至「'+F.cut(target.title,16)+'」开头')
+            }
+            return
+          }
+          // Middle of own chapter header -> no-op
+          st.dropPlan=null;hideLine()
+          return
+        }
+
+        // Hovering a section row
+        clearGroupHighlight();clearExpandTimer()
+        if(st.ghostEl){const h0=st.ghostEl.querySelector('.outlineDragHint');if(h0)h0.hidden=true}
+        if(target.secId===st.secId){st.dropPlan=null;hideLine();return}
+        const mid=(target.top+target.bottom)/2
+        const pos=contentY<mid?'before':'after'
+        const viewY=(pos==='before'?target.top:target.bottom)-st.scrollEl.scrollTop+st.scrollRect.top
+        const tag=target.code||(F.cut(target.title,14))
+        st.dropPlan={kind:'section',sectionId:target.secId,position:pos,targetGroupKey:target.groupKey}
+        showLine(target.left,viewY,target.width,'移至 '+tag+(pos==='before'?' 之前':' 之后'))
+      }
+
+      const syncOverlayAndHit=()=>{
+        if(!st.active)return false
+        if(st.ghostEl){
+          const gx=Math.min(innerWidth-220,Math.max(8,st.lastX+14))
+          const gy=Math.min(innerHeight-44,Math.max(8,st.lastY-18))
+          st.ghostEl.style.transform=`translate3d(${Math.round(gx)}px,${Math.round(gy)}px,0)`
+        }
+        computeHit()
+        if(st.scrollEl&&st.scrollRect&&st.scrollEl.scrollHeight>st.scrollEl.clientHeight+4){
+          const edge=44
+          return (st.lastY<st.scrollRect.top+edge&&st.lastY>st.scrollRect.top-40)||
+            (st.lastY>st.scrollRect.bottom-edge&&st.lastY<st.scrollRect.bottom+40)
+        }
+        return false
+      }
+      const tickEdgeScroll=()=>{
+        st.rafId=0
+        if(!st.active||!st.scrollEl||!st.scrollRect)return
+        const edge=44
+        let dy=0
+        if(st.lastY<st.scrollRect.top+edge&&st.lastY>st.scrollRect.top-40){
+          dy=-Math.ceil(11*(1-Math.max(0,st.lastY-st.scrollRect.top)/edge))
+        }else if(st.lastY>st.scrollRect.bottom-edge&&st.lastY<st.scrollRect.bottom+40){
+          dy=Math.ceil(11*(1-Math.max(0,st.scrollRect.bottom-st.lastY)/edge))
+        }
+        if(dy){
+          const prev=st.scrollEl.scrollTop
+          st.scrollEl.scrollTop+=dy
+          if(st.scrollEl.scrollTop!==prev){
+            computeHit()
+            st.rafId=requestAnimationFrame(tickEdgeScroll)
+          }
+        }
+      }
+      const scheduleFrame=()=>{
+        const nearEdge=syncOverlayAndHit()
+        if(nearEdge&&!st.rafId)st.rafId=requestAnimationFrame(tickEdgeScroll)
+      }
+
+      const activate=()=>{
+        if(st.active)return
+        st.active=true
+        clearTimeout(st.holdTimer)
+        if(typeof closePopover==='function')closePopover()
+        document.body.classList.add('isDraggingTree')
+        st.rowEl.classList.add('isDraggingRow')
+
+        const ghost=el('div','outlineDragGhost')
+        if(st.dragCode)ghost.append(el('span','outlineDragBadge',st.dragCode))
+        ghost.append(el('span','outlineDragTitle',F.cut(st.dragTitle,28)))
+        const hintSpan=el('span','outlineDragHint','')
+        hintSpan.hidden=true
+        ghost.append(hintSpan)
+        document.body.append(ghost)
+        st.ghostEl=ghost
+
+        const line=el('div','outlineDropLine')
+        line.hidden=true
+        const lbl=el('span','outlineDropLabel','')
+        lbl.hidden=true
+        line.append(el('i','outlineDropDot'),lbl)
+        document.body.append(line)
+        st.lineEl=line
+        st.lineLabelEl=lbl
+
+        measureTargets()
+        scheduleFrame()
+      }
+
+      const cleanup=()=>{
+        clearTimeout(st.holdTimer)
+        clearExpandTimer()
+        clearGroupHighlight()
+        if(st.rafId){cancelAnimationFrame(st.rafId);st.rafId=0}
+        document.body.classList.remove('isDraggingTree')
+        st.rowEl.classList.remove('isDraggingRow')
+        st.ghostEl?.remove();st.ghostEl=null
+        st.lineEl?.remove();st.lineEl=null;st.lineLabelEl=null
+        window.removeEventListener('pointermove',onMove,true)
+        window.removeEventListener('pointerup',onUp,true)
+        window.removeEventListener('pointercancel',onCancel,true)
+        window.removeEventListener('keydown',onKey,true)
+      }
+
+      const onMove=ev=>{
+        if(ev.pointerId!==st.pointerId)return
+        st.lastX=ev.clientX;st.lastY=ev.clientY
+        if(!st.active){
+          const dist=Math.hypot(ev.clientX-st.startX,ev.clientY-st.startY)
+          if(dist>=(st.fromHandle?3:6))activate()
+          else return
+        }
+        ev.preventDefault()
+        scheduleFrame()
+      }
+      const onUp=ev=>{
+        if(ev.pointerId!==st.pointerId)return
+        const wasActive=st.active
+        const plan=st.dropPlan
+        cleanup()
+        if(!wasActive)return
+        suppressClickUntil=Date.now()+260
+        if(!plan)return
+        const liveRoot=typeof find==='function'?find(st.topicId):null
+        if(!liveRoot?.study)return
+        if(plan.kind==='groupMove'){
+          moveChapterGroup(liveRoot,plan.sourceGroupKey,plan.targetGroupKey,plan.position)
+        }else{
+          moveSection(liveRoot,st.secId,plan,{expandSidebarGroup:opts.onAfterMove})
+        }
+      }
+      const onCancel=()=>{
+        if(st.active)suppressClickUntil=Date.now()+260
+        cleanup()
+      }
+      const onKey=ev=>{
+        if(ev.key==='Escape'&&st.active){
+          ev.preventDefault();ev.stopPropagation()
+          suppressClickUntil=Date.now()+260
+          cleanup()
+        }
+      }
+
+      st.holdTimer=setTimeout(()=>{
+        if(!st.active)activate()
+      },st.fromHandle?110:260)
+      window.addEventListener('pointermove',onMove,true)
+      window.addEventListener('pointerup',onUp,true)
+      window.addEventListener('pointercancel',onCancel,true)
+      window.addEventListener('keydown',onKey,true)
+    })
   }
   function editSection(r,c){
     const s=r.study,name=input('章节标题',c?.title),groupIn=input('所属大章（可选，多章课程分组用，如：第二章 知识工程）',c?.group||''),focus=input('老师重点（可选）',c?.focus)
@@ -12873,8 +13747,22 @@ const Study=(()=>{
     })
   }
 
+  function pageTextForElement(targetEl){
+    const slot=targetEl?.closest?.('.sectionPage')
+    if(!slot)return null
+    const pi=Number(slot.dataset.page)
+    if(!Number.isInteger(pi)||pi<0)return null
+    const cur=typeof active==='function'?active():center
+    const r=cur?chain(cur)[0]:null
+    if(!r?.study)return null
+    const d=doc(r.study,slot.dataset.doc||r.study.doc)
+    const txt=String(d?.pages?.[pi]?.text||'').trim()
+    if(!txt)return null
+    return {pageNum:pi+1,text:txt,docName:d?.name||''}
+  }
+
   return {create,importFromLink:openLinkImportModal,demo,loadDemo,init,switchTo,welcome,panel,remember,prepare,link,message,highlight,cleanup,validate,
-    getRenderDiagnostics,recoverVisibleSlidesAfterGpuReset,
+    getRenderDiagnostics,recoverVisibleSlidesAfterGpuReset,pageTextForElement,
     addNote:note,removeNote,bookmarksOf,chapterMaterialBookmarks,canReusePanel,syncNavInPlace,bindScrollSync,suppressScrollSync,
     syncBranchPage,resolveBranchPageRef,chapterEmptyCard,viewSection,isOutlineReady,openCoursePractice,
     sectionCode:(r,secOrIdx)=>L.formatSectionCode(r?.study?.sections||[],r?.study?.docs||[],secOrIdx),
@@ -12892,5 +13780,6 @@ const Study=(()=>{
       viewSection(r,c.id)
     },
     syncToNode,renderPracticeNode,renderLiveQuizCard,composerFocusBar,clearFocusAsk,activeFocusAsk,openPractice,teachSettingsPage,
+    moveSection,moveChapterGroup,renameChapterGroup,undoOutlineMove,openMoveSectionModal,openMoveChapterModal,openSectionMenu,openChapterMenu,bindOutlineDrag,isJustMoved,
     stageContextImages,nodeTags,chapterTags:nodeTags,chapterHead,answered,syncGlobalProgress}
 })()

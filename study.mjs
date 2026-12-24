@@ -3736,6 +3736,167 @@ export function formatSectionCode(sections=[],docs=[],secOrIdx=0){
   return gi.codes.get(sec.id)||`§${Math.max(1,sections.indexOf(sec)+1)}`
 }
 
+function outlineOrderSig(sections=[]){
+  return sections.map(c=>c.id+'\0'+(c.group||'')).join('\n')
+}
+
+function flattenBuckets(buckets,materializeGroups){
+  const out=[]
+  for(const b of buckets){
+    for(const sec of b.items){
+      if(materializeGroups&&b.title){
+        out.push(sec.group===b.title?{...sec}:{...sec,group:b.title})
+      }else{
+        out.push({...sec})
+      }
+    }
+  }
+  return out
+}
+
+// Pure atomic section reorder / cross-chapter move helper.
+// Keeps section IDs & study data 100% intact, materializes implicit doc-name groups when multi-chapter,
+// and keeps every chapter group contiguous so sidebar, outline tab, mind map, and navigation stay aligned.
+export function moveSectionInOutline(sections=[],docs=[],sectionId,target={}){
+  if(!Array.isArray(sections)||!sections.length||!sectionId)return {changed:false,sections:Array.isArray(sections)?sections.slice():[]}
+  const beforeSig=outlineOrderSig(sections)
+  const gi=groupSectionsByChapter(sections,docs)
+  const buckets=gi.groups.map(g=>({key:g.key,title:g.title,items:g.items.map(it=>it.sec)}))
+  let srcBi=-1, srcIi=-1
+  for(let bi=0;bi<buckets.length;bi++){
+    const ii=buckets[bi].items.findIndex(s=>s.id===sectionId)
+    if(ii>=0){srcBi=bi;srcIi=ii;break}
+  }
+  if(srcBi<0)return {changed:false,sections:sections.slice()}
+  const srcSec=buckets[srcBi].items[srcIi]
+  const fromGroup=buckets[srcBi].title||''
+
+  const kind=String(target?.kind||'')
+  if(kind==='flatIndex'){
+    const rawIdx=Math.max(0,Math.min(sections.length-1,Math.round(Number(target.index)||0)))
+    const curIdx=sections.findIndex(s=>s.id===sectionId)
+    if(curIdx<0||curIdx===rawIdx)return {changed:false,sections:sections.slice()}
+    const copy=sections.map(s=>({...s}))
+    const [moved]=copy.splice(curIdx,1)
+    copy.splice(rawIdx,0,moved)
+    return {changed:outlineOrderSig(copy)!==beforeSig,sections:copy,fromGroup,toGroup:fromGroup,targetGroupKey:buckets[srcBi].key}
+  }
+
+  if(kind==='newGroup'){
+    const rawTitle=String(target.title||'').trim()
+    let cleanTitle=cleanChapterGroupTitle(rawTitle)||rawTitle
+    if(!cleanTitle)return {changed:false,sections:sections.slice()}
+    if(!gi.grouped&&buckets.length===1){
+      const existingTitle=cleanChapterGroupTitle(sections[0]?.group||docs?.find(d=>d.id===sections[0]?.doc)?.name||'')||'未分组章节'
+      buckets[0].title=existingTitle===cleanTitle?(existingTitle+'（原）'):existingTitle
+      buckets[0].key='grp:'+buckets[0].title
+    }
+    buckets[srcBi].items.splice(srcIi,1)
+    if(target.unique){
+      const activeNames=new Set(buckets.filter(b=>b.items.length>0).map(b=>b.title))
+      if(activeNames.has(cleanTitle)){
+        const base=cleanTitle
+        let n=1
+        while(activeNames.has(n===1?`${base}（新章）`:`${base}（新章 ${n}）`))n++
+        cleanTitle=n===1?`${base}（新章）`:`${base}（新章 ${n}）`
+      }
+    }
+    const existIdx=target.unique?-1:buckets.findIndex(b=>b.items.length>0&&b.title===cleanTitle)
+    if(existIdx>=0){
+      if(target.position==='start')buckets[existIdx].items.unshift(srcSec)
+      else buckets[existIdx].items.push(srcSec)
+    }else{
+      const newBucket={key:'grp:'+cleanTitle,title:cleanTitle,items:[srcSec]}
+      const beforeKey=target.beforeGroupKey||''
+      const afterKey=target.afterGroupKey||''
+      const beforeIdx=beforeKey?buckets.findIndex(b=>b.key===beforeKey||b.title===beforeKey):-1
+      const afterIdx=afterKey?buckets.findIndex(b=>b.key===afterKey||b.title===afterKey):-1
+      if(beforeIdx>=0)buckets.splice(beforeIdx,0,newBucket)
+      else if(afterIdx>=0)buckets.splice(afterIdx+1,0,newBucket)
+      else buckets.push(newBucket)
+    }
+    const nonEmpty=buckets.filter(b=>b.items.length>0)
+    const next=flattenBuckets(nonEmpty,true)
+    return {changed:outlineOrderSig(next)!==beforeSig,sections:next,fromGroup,toGroup:cleanTitle,targetGroupKey:'grp:'+cleanTitle}
+  }
+
+  if(kind==='section'){
+    const dstId=target.sectionId
+    if(!dstId||dstId===sectionId)return {changed:false,sections:sections.slice()}
+    let dstBi=-1, dstIi=-1
+    for(let bi=0;bi<buckets.length;bi++){
+      const ii=buckets[bi].items.findIndex(s=>s.id===dstId)
+      if(ii>=0){dstBi=bi;dstIi=ii;break}
+    }
+    if(dstBi<0)return {changed:false,sections:sections.slice()}
+    buckets[srcBi].items.splice(srcIi,1)
+    if(srcBi===dstBi&&srcIi<dstIi)dstIi--
+    const insertAt=target.position==='after'?dstIi+1:dstIi
+    buckets[dstBi].items.splice(insertAt,0,srcSec)
+    const dstTitle=buckets[dstBi].title||''
+    const dstKey=buckets[dstBi].key
+    const nonEmpty=buckets.filter(b=>b.items.length>0)
+    const next=flattenBuckets(nonEmpty,gi.grouped)
+    return {changed:outlineOrderSig(next)!==beforeSig,sections:next,fromGroup,toGroup:dstTitle,targetGroupKey:dstKey}
+  }
+
+  if(kind==='group'){
+    const gKey=target.groupKey
+    const dstBi=buckets.findIndex(b=>b.key===gKey||b.title===gKey)
+    if(dstBi<0)return {changed:false,sections:sections.slice()}
+    buckets[srcBi].items.splice(srcIi,1)
+    if(target.position==='start')buckets[dstBi].items.unshift(srcSec)
+    else buckets[dstBi].items.push(srcSec)
+    const dstTitle=buckets[dstBi].title||''
+    const dstKey=buckets[dstBi].key
+    const nonEmpty=buckets.filter(b=>b.items.length>0)
+    const next=flattenBuckets(nonEmpty,gi.grouped)
+    return {changed:outlineOrderSig(next)!==beforeSig,sections:next,fromGroup,toGroup:dstTitle,targetGroupKey:dstKey}
+  }
+
+  return {changed:false,sections:sections.slice()}
+}
+
+// Pure atomic chapter-group reorder helper: moves an entire chapter (and all its sections in order) before/after another chapter.
+export function moveChapterGroupInOutline(sections=[],docs=[],sourceGroupKey,targetGroupKey,position='before'){
+  if(!Array.isArray(sections)||sections.length<2||!sourceGroupKey||!targetGroupKey)return {changed:false,sections:Array.isArray(sections)?sections.slice():[]}
+  const beforeSig=outlineOrderSig(sections)
+  const gi=groupSectionsByChapter(sections,docs)
+  if(!gi.grouped||gi.groups.length<2)return {changed:false,sections:sections.slice()}
+  const buckets=gi.groups.map(g=>({key:g.key,title:g.title,items:g.items.map(it=>it.sec)}))
+  const srcIdx=buckets.findIndex(b=>b.key===sourceGroupKey||b.title===sourceGroupKey)
+  const dstIdx=buckets.findIndex(b=>b.key===targetGroupKey||b.title===targetGroupKey)
+  if(srcIdx<0||dstIdx<0||srcIdx===dstIdx)return {changed:false,sections:sections.slice()}
+  const [moved]=buckets.splice(srcIdx,1)
+  const adjDst=srcIdx<dstIdx?dstIdx-1:dstIdx
+  const insertAt=position==='after'?adjDst+1:adjDst
+  buckets.splice(insertAt,0,moved)
+  const next=flattenBuckets(buckets,true)
+  return {changed:outlineOrderSig(next)!==beforeSig,sections:next}
+}
+
+// Pure atomic chapter-group rename helper (also cleanly merges if renamed to an existing chapter group title).
+export function renameChapterGroupInOutline(sections=[],docs=[],groupKey,newTitle){
+  const rawTitle=String(newTitle||'').trim()
+  const cleanTitle=cleanChapterGroupTitle(rawTitle)||rawTitle
+  if(!Array.isArray(sections)||!sections.length||!cleanTitle)return {changed:false,sections:Array.isArray(sections)?sections.slice():[],newGroupKey:groupKey,title:cleanTitle}
+  const beforeSig=outlineOrderSig(sections)
+  const gi=groupSectionsByChapter(sections,docs)
+  const buckets=gi.groups.map(g=>({key:g.key,title:g.title,items:g.items.map(it=>it.sec)}))
+  const srcIdx=buckets.findIndex(b=>b.key===groupKey||b.title===groupKey)
+  if(srcIdx<0)return {changed:false,sections:sections.slice(),newGroupKey:groupKey,title:cleanTitle}
+  const existingIdx=buckets.findIndex((b,idx)=>idx!==srcIdx&&b.title===cleanTitle)
+  if(existingIdx>=0){
+    buckets[existingIdx].items.push(...buckets[srcIdx].items)
+    buckets.splice(srcIdx,1)
+  }else{
+    buckets[srcIdx].title=cleanTitle
+    buckets[srcIdx].key='grp:'+cleanTitle
+  }
+  const next=flattenBuckets(buckets,true)
+  return {changed:outlineOrderSig(next)!==beforeSig,sections:next,newGroupKey:'grp:'+cleanTitle,title:cleanTitle}
+}
+
 export function resolveNoteSection(study,n){
   const secs=study?.sections||[]
   if(n?.sec){

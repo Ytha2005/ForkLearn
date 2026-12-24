@@ -606,6 +606,31 @@ dialog:has(.paletteList){width:min(94vw,600px);padding:18px 20px}
 .row.chapGroupRow{font-weight:600;color:#213830;margin-top:3px}
 .row.chapGroupRow.hasActiveSec{color:var(--green);background:#ebf6f0}
 .chapGroupMeta{margin-left:auto;font-style:normal;font-size:10.5px;font-weight:600;color:#687c74;background:#e6ede9;padding:1px 6px;border-radius:999px;flex:none}
+.row .secMenuAct{opacity:0;flex:none;width:24px;height:24px;padding:0;border-radius:6px;color:var(--muted);transition:opacity .12s,background .12s}
+.row:hover .secMenuAct,.row:focus-within .secMenuAct{opacity:1}
+.row .secMenuAct:hover{background:#dfece5;color:var(--ink)}
+body.isDraggingTree,body.isDraggingTree *{user-select:none!important;cursor:grabbing!important}
+.isDraggingRow{opacity:.38!important}
+.row.chapGroupRow.isDropTargetGroup,.outlineGroupHead.isDropTargetGroup{background:#e2f3ea!important;box-shadow:inset 0 0 0 2px var(--green)!important;border-radius:9px}
+@keyframes justMovedPulse{0%{background:#d4efe1;box-shadow:inset 0 0 0 1.5px var(--green)}100%{background:transparent;box-shadow:none}}
+.justMovedRow{animation:justMovedPulse .95s ease-out}
+.outlineDragGhost{position:fixed;left:0;top:0;z-index:9999;pointer-events:none;display:inline-flex;align-items:center;gap:7px;max-width:290px;padding:6px 11px;border-radius:10px;background:rgba(255,255,255,.96);border:1px solid #b6d6c6;box-shadow:0 10px 26px rgba(15,35,28,.16);color:var(--ink);font-size:12.5px;font-weight:600;will-change:transform;backdrop-filter:blur(8px)}
+.outlineDragBadge{font-size:11px;font-weight:700;padding:1px 6px;border-radius:6px;background:#e2f2ea;color:var(--green);flex:none}
+.outlineDragTitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.outlineDragHint{font-size:11px;font-weight:600;padding:1px 6px;border-radius:999px;background:var(--green);color:#fff;flex:none;white-space:nowrap}
+.outlineDropLine{position:fixed;left:0;top:0;z-index:9998;pointer-events:none;height:2px;margin-top:-1px;background:var(--green);border-radius:2px;will-change:transform;box-shadow:0 0 0 1px rgba(255,255,255,.6)}
+.outlineDropLine.isNewChapterLine{height:2.5px;background:#2563eb}
+.outlineDropLine.isNewChapterLine .outlineDropDot,.outlineDropLine.isNewChapterLine .outlineDropLabel{background:#2563eb;color:#fff}
+.outlineDropDot{position:absolute;left:-4px;top:-3px;width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 2px #fff}
+.outlineDropLabel{position:absolute;right:0;top:-22px;padding:2px 7px;border-radius:6px;background:var(--green);color:#fff;font-size:11px;font-weight:600;white-space:nowrap;box-shadow:0 3px 10px rgba(15,35,28,.18)}
+:root[data-theme="dark"] .outlineDropLine.isNewChapterLine,:root[data-theme="dark"] .outlineDropLine.isNewChapterLine .outlineDropDot,:root[data-theme="dark"] .outlineDropLine.isNewChapterLine .outlineDropLabel{background:#60a5fa;color:#0b172a}
+:root[data-theme="dark"] .row .secMenuAct:hover{background:#243830;color:#e5f2ec}
+:root[data-theme="dark"] .row.chapGroupRow.isDropTargetGroup,:root[data-theme="dark"] .outlineGroupHead.isDropTargetGroup{background:#193d30!important;box-shadow:inset 0 0 0 2px #4fd2a5!important}
+:root[data-theme="dark"] .outlineDragGhost{background:rgba(24,36,31,.96);border-color:#356352;box-shadow:0 12px 28px rgba(0,0,0,.45);color:#e4f0eb}
+:root[data-theme="dark"] .outlineDragBadge{background:#1c3d31;color:#62dab0}
+:root[data-theme="dark"] .outlineDropLine,:root[data-theme="dark"] .outlineDropDot,:root[data-theme="dark"] .outlineDropLabel{background:#4fd2a5}
+:root[data-theme="dark"] .outlineDropDot{box-shadow:0 0 0 2px #141d1a}
+:root[data-theme="dark"] .outlineDropLabel{color:#0f241c}
 .searchGroupHead{display:flex;align-items:center;gap:6px;padding:9px 7px 4px;font-size:11.5px;font-weight:600;color:var(--muted)}
 .searchGroupHead em{margin-left:auto;font-style:normal;font-size:10.5px;background:#e5ece8;padding:1px 6px;border-radius:999px}
 .row.searchResultRow{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:3px;height:auto;min-height:42px;padding:7px 9px;margin:3px 0;width:100%;text-align:left;border:1px solid #e3eae6;background:white;border-radius:9px}

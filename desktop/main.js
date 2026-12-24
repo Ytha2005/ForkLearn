@@ -1,7 +1,7 @@
 'use strict'
 // ForkLearn desktop shell: boots server.js from a verified userData hot-update overlay
 // (if newer than the installed shell) with automatic crash rollback, and shows it in one window.
-const {app,BrowserWindow,Menu,dialog,shell,session,safeStorage,nativeTheme}=require('electron')
+const {app,BrowserWindow,Menu,dialog,shell,session,safeStorage,nativeTheme,clipboard}=require('electron')
 const {fork}=require('node:child_process')
 const {join,delimiter,resolve}=require('node:path')
 const {tmpdir}=require('node:os')
@@ -259,9 +259,38 @@ function open() {
   win.webContents.on('will-navigate',(e,url)=>{if(!url.startsWith(currentOrigin()+'/')){e.preventDefault();external(url)}})
   win.on('close',()=>{if(!smoke) try {writeFileSync(boundsFile(),JSON.stringify(win.getBounds()))} catch {}})
   win.webContents.on('did-fail-load',(_e,code,desc)=>{if(code!==-3) fail('页面加载失败：'+desc)})
+  // Native OS right-click menu for Copy / Cut / Paste / Select All / Copy Link.
+  // Automatically skipped whenever page JS calls event.preventDefault() (e.g. sidebar tree / mark menus).
+  win.webContents.on('context-menu',(_e,params)=>{
+    if(smoke) return
+    const items=[]
+    if(params.isEditable) {
+      items.push(
+        {role:'undo',label:'撤销',enabled:!!params.editFlags?.canUndo},
+        {role:'redo',label:'重做',enabled:!!params.editFlags?.canRedo},
+        {type:'separator'},
+        {role:'cut',label:'剪切',enabled:!!params.editFlags?.canCut},
+        {role:'copy',label:'复制',enabled:!!params.editFlags?.canCopy},
+        {role:'paste',label:'粘贴',enabled:!!params.editFlags?.canPaste},
+        {role:'selectAll',label:'全选',enabled:!!params.editFlags?.canSelectAll}
+      )
+    } else {
+      const sel=String(params.selectionText||'').trim()
+      if(sel) items.push({role:'copy',label:'复制'})
+      if(params.linkURL&&/^https?:\/\//i.test(params.linkURL)) {
+        items.push({label:'复制链接地址',click:()=>clipboard.writeText(params.linkURL)})
+      }
+      if(params.editFlags?.canSelectAll&&(sel||params.mediaType==='none')) {
+        if(items.length) items.push({type:'separator'})
+        items.push({role:'selectAll',label:'全选'})
+      }
+    }
+    if(items.length) Menu.buildFromTemplate(items).popup({window:win})
+  })
   // Recover cleanly from Chromium renderer OOM/crash instead of leaving a permanently white window
   win.webContents.on('did-finish-load',()=>{
     pageReady=true
+    win.webContents.executeJavaScript('window.__forklearnNativeContextMenu=true').catch(()=>{})
     if(pendingDeepLink) dispatchDeepLink(pendingDeepLink)
   })
   win.webContents.on('render-process-gone',(_e,details)=>{
