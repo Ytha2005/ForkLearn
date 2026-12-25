@@ -408,7 +408,7 @@
 
   function buildTrackedDownloadHref(channelId, fileKey, directUrl) {
     if (!directUrl) return '#download';
-    if (!/^https?:$/i.test(location.protocol) || /^(localhost|127\.0\.0\.1)$/i.test(location.hostname)) {
+    if (!/^https?:$/i.test(location.protocol) || !/^forklearn\.ythqwq\.xyz$/i.test(location.hostname)) {
       return directUrl;
     }
     const plat = fileKey === 'macArm64' ? 'mac' : (fileKey === 'winSetup' ? 'win' : '');

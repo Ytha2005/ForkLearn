@@ -414,6 +414,7 @@ test('新完整安装包通知（latestShellVersion）在热更已最新但底�
 
 test('强制更新清单含 Cloudflare R2 兜底，且服务端启动即并行预检并复用结果',async()=>{
   const {DEFAULT_MANIFEST_URLS}=require('../hot-updater')
+  assert.ok(DEFAULT_MANIFEST_URLS[0].includes('cnb.cool/Ytha2005/ForkLearn/-/releases/latest/download/update.json'),'默认清单首位应为国内直连 CNB update.json')
   assert.ok(DEFAULT_MANIFEST_URLS.some(u=>u.includes('forklearn.ythqwq.xyz/update.json')))
   assert.ok(DEFAULT_MANIFEST_URLS.some(u=>u.includes('.r2.dev/update.json')),'默认清单应包含 R2 根清单兜底')
   assert.ok(DEFAULT_MANIFEST_URLS.some(u=>u.includes('github.com/Ytha2005/ForkLearn')))

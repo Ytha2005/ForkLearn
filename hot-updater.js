@@ -15,6 +15,7 @@ const MAX_UNCOMPRESSED_BYTES=96*1024*1024
 const MAX_BOOT_ATTEMPTS=2
 
 const DEFAULT_MANIFEST_URLS=[
+  'https://cnb.cool/Ytha2005/ForkLearn/-/releases/latest/download/update.json',
   'https://forklearn.ythqwq.xyz/update.json',
   'https://pub-0bcec5e9a5f14388942210b643be958d.r2.dev/update.json',
   'https://github.com/Ytha2005/ForkLearn/releases/latest/download/update.json'
