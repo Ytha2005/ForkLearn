@@ -113,17 +113,30 @@ function restoreFooterVisible(foot,okBtn,cancelBtn,showOk=true) {
     cancelBtn.textContent='取消'
   }
 }
-function modal(title,items,ok,submit,danger=false) {
+function modal(title,items,ok,submit,danger=false,opts={}) {
+  if(mandatoryUpdateActive&&!opts.allowDuringMandatoryUpdate) return
   if(typeof closePopover==='function') closePopover()
-  if(activeUpdateModalKey) activeUpdateModalKey=''
+  const isMandatory=Boolean(opts.mandatory)
+  if(activeUpdateModalKey&&!opts.allowDuringMandatoryUpdate) activeUpdateModalKey=''
   const seq=++modalSeq
   dialog.dataset.seq=String(seq)
+  if(isMandatory) dialog.dataset.mandatory='1'
+  else delete dialog.dataset.mandatory
   $('dialog h2').textContent=title
+  const closeX=$('dialog .dialogTitle [data-act="cancel"]')
+  if(closeX) {
+    closeX.hidden=isMandatory
+    if(!isMandatory) closeX.removeAttribute('hidden')
+  }
   const error=el('div','error')
   error.hidden=true
   $('#body').replaceChildren(...items,error)
   const {foot,okBtn,cancelBtn}=ensureDialogFooter()
   restoreFooterVisible(foot,okBtn,cancelBtn,Boolean(ok))
+  if(cancelBtn&&isMandatory) {
+    cancelBtn.hidden=true
+    cancelBtn.style.display='none'
+  }
   if(okBtn) {
     okBtn.textContent=ok||''
     okBtn.className='primary'+(danger?' danger':'')
@@ -139,16 +152,23 @@ function modal(title,items,ok,submit,danger=false) {
   $('#body').scrollTop=0
   const firstInput=$('#body input:not([type=file]),#body textarea')
   if(firstInput) firstInput.focus()
-  else if(danger&&cancelBtn) cancelBtn.focus()
+  else if(danger&&cancelBtn&&!isMandatory) cancelBtn.focus()
 }
 function onDialogClosed() {
   // Guard against queued async 'close' events firing AFTER a new modal has already opened synchronously!
   if(dialog.open) return
+  if(mandatoryUpdateActive&&activeUpdateModalData) {
+    const reopen=activeUpdateModalData
+    setTimeout(()=>{if(mandatoryUpdateActive&&activeUpdateModalData&&!dialog.open) openUpdateModal(reopen)},0)
+    return
+  }
   if(typeof closePopover==='function') closePopover()
+  delete dialog.dataset.mandatory
+  const closeX=$('dialog .dialogTitle [data-act="cancel"]')
+  if(closeX) {closeX.hidden=false;closeX.removeAttribute('hidden')}
   const {foot,okBtn,cancelBtn}=ensureDialogFooter()
   restoreFooterVisible(foot,okBtn,cancelBtn,true)
   if(activeUpdateModalKey){
-    dismissedUpdateKeys.add(activeUpdateModalKey)
     activeUpdateModalKey=''
   }
   if(queuedUpdateModal){
@@ -157,6 +177,7 @@ function onDialogClosed() {
     setTimeout(()=>{if(!dialog.open) openUpdateModal(next)},250)
   }
 }
+dialog?.addEventListener('cancel',e=>{if(mandatoryUpdateActive) e.preventDefault()})
 dialog?.addEventListener('close',onDialogClosed)
 function copyFallback(text) {
   try {
@@ -596,9 +617,10 @@ async function init() {
   startAutoUpdatePoller()
 }
 
-// Per-launch update modal state (kept in memory only: if dismissed with「稍后」, re-prompts on next app launch!)
-const dismissedUpdateKeys=new Set()
+// Mandatory update state: blocks skipping, Escape, close button, and onboarding preemption.
+let mandatoryUpdateActive=false, activeUpdateModalData=null
 let activeUpdateModalKey='', queuedUpdateModal=null, autoUpdateStarted=false, lastAutoUpdateCheckAt=0, autoUpdateInFlight=false
+let startupRetryTimer=null, startupRetryAttempt=0
 function splitUpdateNotes(rawNotes) {
   const lines=String(rawNotes||'').replace(/\r\n/g,'\n').split('\n').map(s=>s.trim()).filter(Boolean)
   let thanks='感谢各位小伙伴的反馈和建议！'
@@ -612,8 +634,9 @@ function splitUpdateNotes(rawNotes) {
 function openUpdateModal(r) {
   if(!r?.available) return
   const key=`${r.mode}:${r.latestVersion}`
-  if(dismissedUpdateKeys.has(key)) return
-  if(dialog.open) {
+  const isMandatory=r.mandatory!==false
+  if(dialog.open&&activeUpdateModalKey===key&&mandatoryUpdateActive) return
+  if(!isMandatory&&dialog.open) {
     if(activeUpdateModalKey!==key) queuedUpdateModal=r
     return
   }
@@ -621,12 +644,12 @@ function openUpdateModal(r) {
   const isShell=r.mode==='shell'
   const {thanks,body}=splitUpdateNotes(r.notes)
   const verPill=isHot
-    ? (r.size?`增量更新 · ${(r.size/1024/1024).toFixed(1)} MB`:'秒级增量更新')
-    : (isShell?'新完整安装包':'重要版本更新')
+    ? (r.size?`强制更新 · 增量 ${(r.size/1024/1024).toFixed(1)} MB`:'强制更新 · 秒级增量')
+    : '强制更新 · 完整安装包'
   const fromVer=isShell?(r.shellVersion||r.currentVersion):r.currentVersion
   const head=el('div','updateModalHead',
     el('span','updateVerBadge',`v${fromVer} → v${r.latestVersion}`),
-    el('span','updateTypePill',verPill)
+    el('span','updateTypePill'+(isMandatory?' isMandatory':''),verPill)
   )
   const thanksCard=el('div','updateThanksCard',thanks)
   const items=[head,thanksCard]
@@ -641,29 +664,41 @@ function openUpdateModal(r) {
     }
   }
   const subHint=isHot
-    ? '支持秒级增量更新，无需重新下载完整安装包；如暂不更新，下次启动将再次提醒。'
-    : (r.reason||'新版完整安装包已上线，请前往官网下载覆盖安装（个人课程数据与笔记保留不动）。')
+    ? '为避免旧版本已知问题，需更新至最新版后继续使用（约 1.8 MB，几秒自动重启，个人资料与笔记完整保留）。'
+    : '当前安装包版本较旧，请前往官网下载最新版覆盖安装后继续使用（原有课程资料、笔记与密钥完整保留）。'
   items.push(el('p','updateSubHint',subHint))
   const progressLine=el('div','updateModalStatus','')
   progressLine.hidden=true
   items.push(progressLine)
+  const fallbackWrap=el('div','updateFallbackRow')
+  fallbackWrap.hidden=true
+  const fallbackLink=el('a','updateFallbackLink','或手动前往官网下载完整安装包 ↗')
+  fallbackLink.href=r.fullDownloadUrl||'https://forklearn.ythqwq.xyz/#download'
+  fallbackLink.target='_blank'
+  fallbackLink.rel='noopener'
+  fallbackWrap.append(fallbackLink)
+  items.push(fallbackWrap)
 
   const title=isHot
-    ? `发现新版本 v${r.latestVersion}`
-    : (isShell?`新完整安装包 v${r.latestVersion} 已发布`:`发现重要更新 v${r.latestVersion}`)
-  const okLabel=isHot?'立即更新并重启':'前往官网下载'
+    ? `发现新版本 v${r.latestVersion}（必须更新）`
+    : `请升级完整安装包 v${r.latestVersion}`
+  const okLabel=isHot?'立即更新并重启':'前往官网下载最新版'
   const wrap=el('div','updateModalCard',...items)
   let updateSeq=''
+  mandatoryUpdateActive=isMandatory
+  activeUpdateModalData=isMandatory?r:null
+  activeUpdateModalKey=key
   modal(title,[wrap],okLabel,()=>{
     if(!isHot) {
-      dismissedUpdateKeys.add(key)
-      activeUpdateModalKey=''
       window.open(r.fullDownloadUrl||'https://forklearn.ythqwq.xyz/#download','_blank','noopener')
-      return true
+      progressLine.hidden=false
+      progressLine.className='updateModalStatus'
+      progressLine.textContent=`已在浏览器打开官网下载页，请下载并覆盖安装 v${r.latestVersion} 后重新打开 ForkLearn。`
+      return false
     }
-    const okBtn=$('#ok'), cancelBtn=$('dialog footer [data-act="cancel"]')
+    const okBtn=$('#ok')
     if(okBtn) {okBtn.disabled=true;okBtn.textContent='正在下载更新…'}
-    if(cancelBtn) cancelBtn.disabled=true
+    fallbackWrap.hidden=true
     progressLine.hidden=false
     progressLine.className='updateModalStatus'
     progressLine.textContent=`正在下载并校验 v${r.latestVersion} 增量补丁…`
@@ -671,45 +706,55 @@ function openUpdateModal(r) {
       if(!dialog.open||dialog.dataset.seq!==updateSeq) return
       progressLine.textContent=done.restarting
         ? `v${done.version} 已就绪，正在重启生效…`
-        : `v${done.version} 已安装，下次重启生效。`
+        : `v${done.version} 已安装，请重启应用生效。`
       if(!done.restarting) {
-        if(cancelBtn) {cancelBtn.disabled=false;cancelBtn.textContent='关闭'}
-        if(okBtn) okBtn.hidden=true
+        if(okBtn) {okBtn.disabled=true;okBtn.textContent='已安装，请重启生效'}
       }
     }).catch(err=>{
       if(!dialog.open||dialog.dataset.seq!==updateSeq) return
       progressLine.className='updateModalStatus isError'
-      progressLine.textContent=err?.message||'增量更新失败，请稍后重试'
+      progressLine.textContent=err?.message||'增量更新失败，请点击重试或前往官网下载。'
+      fallbackWrap.hidden=false
       if(okBtn) {okBtn.disabled=false;okBtn.textContent='重试更新'}
-      if(cancelBtn) cancelBtn.disabled=false
     })
     return false
-  })
+  },false,{mandatory:isMandatory,allowDuringMandatoryUpdate:true})
   updateSeq=dialog.dataset.seq
-  activeUpdateModalKey=key
-  const cancelBtn=$('dialog footer [data-act="cancel"]')
-  if(cancelBtn) cancelBtn.textContent='稍后'
 }
-async function runAutoUpdateCheck() {
-  if(local||autoUpdateInFlight) return
+async function runAutoUpdateCheck({isStartup=false}={}) {
+  if(local||autoUpdateInFlight) return false
   autoUpdateInFlight=true
   lastAutoUpdateCheckAt=Date.now()
   try {
-    const r=await api('update/check','api','{}')
+    const r=await api('update/check','api',isStartup?'{}':JSON.stringify({force:true}))
+    if(startupRetryTimer) {clearTimeout(startupRetryTimer);startupRetryTimer=null}
+    startupRetryAttempt=0
     if(r?.available) openUpdateModal(r)
-  } catch {}
-  finally { autoUpdateInFlight=false }
+    return true
+  } catch {
+    if(isStartup) {
+      const delays=[4000,12000,30000]
+      if(startupRetryAttempt<delays.length&&!startupRetryTimer) {
+        const wait=delays[startupRetryAttempt++]
+        startupRetryTimer=setTimeout(()=>{
+          startupRetryTimer=null
+          runAutoUpdateCheck({isStartup:true})
+        },wait)
+      }
+    }
+    return false
+  } finally { autoUpdateInFlight=false }
 }
 function startAutoUpdatePoller() {
   if(local||autoUpdateStarted) return
   autoUpdateStarted=true
   api('update/status','api','{}').then(st=>{
     if(!st?.autoCheck) return
-    // Fast 1.5s startup check so available updates appear promptly after first paint.
-    setTimeout(()=>{runAutoUpdateCheck()},1500)
-    // Lightweight periodic check every ~30 min (+ 0–2 min jitter) while visible, plus foreground refocus (>10 min).
+    // Immediate 0ms startup check (reuses parallel backend prefetch when ready).
+    runAutoUpdateCheck({isStartup:true})
+    // Lightweight periodic check every ~15 min (+ 0–1 min jitter) while visible, plus refocus (>5 min) & reconnect.
     const scheduleNext=()=>{
-      const delay=30*60*1000+Math.floor(Math.random()*120000)
+      const delay=15*60*1000+Math.floor(Math.random()*60000)
       setTimeout(()=>{
         if(document.visibilityState==='visible') runAutoUpdateCheck()
         scheduleNext()
@@ -717,10 +762,11 @@ function startAutoUpdatePoller() {
     }
     scheduleNext()
     document.addEventListener('visibilitychange',()=>{
-      if(document.visibilityState==='visible'&&Date.now()-lastAutoUpdateCheckAt>10*60*1000) {
+      if(document.visibilityState==='visible'&&Date.now()-lastAutoUpdateCheckAt>5*60*1000) {
         runAutoUpdateCheck()
       }
     })
+    window.addEventListener('online',()=>{runAutoUpdateCheck()})
   }).catch(()=>{})
 }
 
@@ -3294,45 +3340,11 @@ function aboutPage() {
     updateMsg.textContent='正在检查新版本…'
     applyWrap.replaceChildren()
     try {
-      const r=await api('update/check','api','{}')
+      const r=await api('update/check','api',JSON.stringify({force:true}))
       if(!r.available) {
         updateMsg.textContent=`当前已是最新版本（v${r.currentVersion}）`
-      } else if(r.mode==='hot'&&r.canHotUpdate) {
-        const mb=r.size?`（增量补丁 ${(r.size/1024/1024).toFixed(1)} MB）`:''
-        const notesTxt=String(r.notes||'').trim()
-        const thanks=/感谢/.test(notesTxt)?'':'感谢各位小伙伴的反馈和建议！'
-        updateMsg.textContent=`发现新版本 v${r.latestVersion} ${mb}`+(thanks?' · '+thanks:'')+(notesTxt?' '+notesTxt.replace(/\s*\n+\s*/g,' '):'')
-        const applyBtn=button('download','立即增量更新并重启',async()=>{
-          applyBtn.disabled=true
-          updateMsg.textContent=`正在下载并校验 v${r.latestVersion} 增量补丁…`
-          try {
-            const done=await api('update/apply','api',JSON.stringify({restart:true}))
-            updateMsg.textContent=done.restarting
-              ?`v${done.version} 已就绪，正在重启生效…`
-              :`v${done.version} 已安装，下次重启生效。`
-          } catch(e) {
-            applyBtn.disabled=false
-            updateMsg.textContent=e.message||'增量更新失败'
-          }
-        },'primary')
-        applyWrap.replaceChildren(applyBtn)
-      } else if(r.mode==='shell') {
-        const {thanks,body}=splitUpdateNotes(r.notes)
-        updateMsg.textContent=`新完整安装包 v${r.latestVersion} 已发布 · ${thanks}${body?' '+body.replace(/\s*\n+\s*/g,' '):''}`
-        const dlLink=el('a','aboutLink','前往官网下载安装包 ↗')
-        dlLink.href=r.fullDownloadUrl||'https://forklearn.ythqwq.xyz/#download'
-        dlLink.target='_blank'
-        dlLink.rel='noopener'
-        applyWrap.replaceChildren(dlLink)
       } else {
-        const notesTxt=String(r.notes||'').trim()
-        const thanks=/感谢/.test(notesTxt)?'':'感谢各位小伙伴的反馈和建议！'
-        updateMsg.textContent=`发现新版本 v${r.latestVersion}${r.reason?'（'+r.reason+'）':''}`+(thanks?' · '+thanks:'')+(notesTxt?' '+notesTxt.replace(/\s*\n+\s*/g,' '):'')
-        const dlLink=el('a','aboutLink','前往官网下载安装包 ↗')
-        dlLink.href=r.fullDownloadUrl||'https://forklearn.ythqwq.xyz/#download'
-        dlLink.target='_blank'
-        dlLink.rel='noopener'
-        applyWrap.replaceChildren(dlLink)
+        openUpdateModal(r)
       }
     } catch(e) {
       updateMsg.textContent=e.message||'检查更新失败，请稍后重试'
@@ -6097,7 +6109,7 @@ function openOnboardingModal(initialStep=1) {
 
   modal('欢迎使用 ForkLearn',[rootWrap])
   $('dialog footer').hidden=true
-  dialog.addEventListener('close',markDone,{once:true})
+  dialog.addEventListener('close',()=>{if(!mandatoryUpdateActive) markDone()},{once:true})
   renderStep()
 }
 
@@ -6132,7 +6144,7 @@ const actions={
   theme:()=>{window.ForkLearnUX?.toggleThemeQuick?.();syncThemeButton()},
   outline:()=>{if(!center)return;outlineOpen=!outlineOpen;render()},
   map:()=>{view=view==='map'?'read':'map';if(view==='map'&&active())mapSel=lastKey(active());render()},
-  cancel:()=>{dialog.close();onDialogClosed()},
+  cancel:()=>{if(mandatoryUpdateActive) return;dialog.close();onDialogClosed()},
   nav:()=>document.body.classList.toggle(matchMedia('(max-width:1080px)').matches?'showNav':'collapsed'),
   branch:()=>begin(selection.n,selection.a),
   fold:()=>{
@@ -6379,7 +6391,7 @@ if($('#tree')&&Study.bindOutlineDrag) {
   let lastHandled={url:'',at:0}
   function handleIncomingDeepLink(rawUrl){
     const url=String(rawUrl||'').trim()
-    if(!url||local) return
+    if(!url||local||mandatoryUpdateActive) return
     const now=Date.now()
     if(url===lastHandled.url&&now-lastHandled.at<1500) return
     lastHandled={url,at:now}

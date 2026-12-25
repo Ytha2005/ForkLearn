@@ -108,6 +108,32 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
     return envUrl?envUrl.split(',').map(s=>s.trim()).filter(Boolean):DEFAULT_MANIFEST_URLS
   }
   const allowLocalUpdate=()=>typeof allowLocalUpdateHttp==='boolean'?allowLocalUpdateHttp:Boolean(updateManifestUrls||process.env.FORKLEARN_UPDATE_URL)
+  const isAutoUpdateEnabled=()=>{
+    if(typeof autoUpdateCheck==='boolean') return autoUpdateCheck
+    if(process.env.FORKLEARN_DISABLE_AUTO_CHECK==='1') return false
+    if(process.env.FORKLEARN_AUTO_UPDATE_UI==='0') return false
+    if(process.env.FORKLEARN_AUTO_UPDATE_UI==='1') return true
+    if(process.env.FORKLEARN_UPDATE_URL) return true
+    return Boolean(updatesDir)&&/[\\/]resources[\\/]app(?:[\\/]|$)/i.test(String(baseRoot||''))
+  }
+  const runUpdateCheckOnce=async()=>{
+    const resObj=await checkForHotUpdate({
+      currentVersion:appVersion,
+      shellVersion,
+      updatesDir,
+      manifestUrls:resolvedManifestUrls(),
+      fetchImpl:directFetch,
+      allowLocalHttp:allowLocalUpdate()
+    })
+    lastUpdateCheck=resObj
+    return resObj
+  }
+  let startupUpdatePrefetch=null
+  let startupUpdatePrefetchAt=0
+  if(isAutoUpdateEnabled()&&updatesDir) {
+    startupUpdatePrefetchAt=Date.now()
+    startupUpdatePrefetch=runUpdateCheckOnce().catch(()=>null)
+  }
   const bridgeToken=randomUUID()+'-'+randomUUID()
   let serverRef=null
   const resolveDirectUpstream=eng=>{
@@ -594,14 +620,6 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
       }
       if(engine==='api'&&req.url==='/api/update/status') {
         const st=updatesDir?readUpdateState(updatesDir):null
-        const autoCheck=(()=>{
-          if(typeof autoUpdateCheck==='boolean') return autoUpdateCheck
-          if(process.env.FORKLEARN_DISABLE_AUTO_CHECK==='1') return false
-          if(process.env.FORKLEARN_AUTO_UPDATE_UI==='0') return false
-          if(process.env.FORKLEARN_AUTO_UPDATE_UI==='1') return true
-          if(process.env.FORKLEARN_UPDATE_URL) return true
-          return Boolean(updatesDir)&&/[\\/]resources[\\/]app(?:[\\/]|$)/i.test(String(baseRoot||''))
-        })()
         return json(200,{
           ok:true,
           version:appVersion,
@@ -609,23 +627,22 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           isHotPatched,
           canHotUpdate:Boolean(updatesDir),
           canRestart:typeof onRestartForUpdate==='function',
-          autoCheck,
+          autoCheck:isAutoUpdateEnabled(),
           pendingVersion:st?.pendingVersion||''
         })
       }
       if(engine==='api'&&req.url==='/api/update/check') {
-        const resObj=await checkForHotUpdate({
-          currentVersion:appVersion,
-          shellVersion,
-          updatesDir,
-          manifestUrls:resolvedManifestUrls(),
-          fetchImpl:directFetch,
-          allowLocalHttp:allowLocalUpdate()
-        })
-        lastUpdateCheck=resObj
+        let forceCheck=false
+        try{forceCheck=Boolean(raw&&JSON.parse(raw)?.force)}catch{}
+        let resObj=null
+        if(!forceCheck&&startupUpdatePrefetch&&Date.now()-startupUpdatePrefetchAt<15000) {
+          resObj=await startupUpdatePrefetch
+        }
+        if(!resObj) resObj=await runUpdateCheckOnce()
         return json(200,{
           ok:true,
           available:resObj.available,
+          mandatory:resObj.mandatory!==false,
           mode:resObj.mode,
           currentVersion:resObj.currentVersion,
           shellVersion:resObj.shellVersion,

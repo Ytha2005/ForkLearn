@@ -16,6 +16,7 @@ const MAX_BOOT_ATTEMPTS=2
 
 const DEFAULT_MANIFEST_URLS=[
   'https://forklearn.ythqwq.xyz/update.json',
+  'https://pub-0bcec5e9a5f14388942210b643be958d.r2.dev/update.json',
   'https://github.com/Ytha2005/ForkLearn/releases/latest/download/update.json'
 ]
 const DEFAULT_FULL_DOWNLOAD_URL='https://forklearn.ythqwq.xyz/#download'
@@ -333,7 +334,7 @@ async function fetchWithTimeout(fetchImpl,url,timeoutMs=15000,{allowLocalHttp=fa
   finally{clearTimeout(t)}
 }
 
-async function fetchManifest({manifestUrls=DEFAULT_MANIFEST_URLS,fetchImpl=fetch,allowLocalHttp=false,timeoutMs=10000}={}){
+async function fetchManifest({manifestUrls=DEFAULT_MANIFEST_URLS,fetchImpl=fetch,allowLocalHttp=false,timeoutMs=7000}={}){
   const urls=(Array.isArray(manifestUrls)?manifestUrls:[manifestUrls]).filter(u=>isSafeRemoteUrl(u,{allowLocalHttp}))
   let lastErr='未配置合法的更新清单地址'
   for(const u of urls){
@@ -351,15 +352,17 @@ async function fetchManifest({manifestUrls=DEFAULT_MANIFEST_URLS,fetchImpl=fetch
   throw Error('检查更新失败：'+lastErr)
 }
 
-async function checkForHotUpdate({currentVersion,shellVersion,updatesDir,manifestUrls,fetchImpl=fetch,allowLocalHttp=false,timeoutMs=10000}){
+async function checkForHotUpdate({currentVersion,shellVersion,updatesDir,manifestUrls,fetchImpl=fetch,allowLocalHttp=false,timeoutMs=7000}){
   const {manifest,sourceUrl}=await fetchManifest({manifestUrls,fetchImpl,allowLocalHttp,timeoutMs})
   const latest=String(manifest.version)
   const minShell=String(manifest.minShellVersion||'1.0.0')
   const latestShell=parseSemver(manifest.latestShellVersion)?String(manifest.latestShellVersion):''
   const shellNotes=String(manifest.shellNotes||'').trim()
   const fullDownloadUrl=isSafeRemoteUrl(manifest.fullDownloadUrl,{allowLocalHttp})?manifest.fullDownloadUrl:DEFAULT_FULL_DOWNLOAD_URL
+  const mandatory=manifest.mandatory!==false
   const base={
     ok:true,
+    mandatory,
     currentVersion,
     shellVersion,
     latestVersion:latest,

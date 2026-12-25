@@ -12,7 +12,7 @@ test('delete-material modal self-heals footer/#ok, cleans up state, and preserve
   assert.match(appSrc,/removeAttribute\('hidden'\)/)
   assert.match(appSrc,/okBtn\.type='submit'/)
   assert.match(appSrc,/okBtn\.onclick=null/)
-  assert.match(appSrc,/else if\(danger&&cancelBtn\) cancelBtn\.focus\(\)/)
+  assert.match(appSrc,/else if\(danger&&cancelBtn&&!isMandatory\) cancelBtn\.focus\(\)/)
 
   const studySrc=fs.readFileSync(join(root,'web','study.js'),'utf8')
   const manageIdx=studySrc.indexOf('function manage(r,d){')

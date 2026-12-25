@@ -41,11 +41,11 @@
     <img src="https://img.shields.io/badge/官网高速下载-国内自动选路-1f6f52?style=for-the-badge" alt="官网高速下载" />
   </a>
   &nbsp;
-  <a href="https://github.com/Ytha2005/ForkLearn/releases/download/v1.0.9/ForkLearn-1.0.9-mac-arm64.dmg">
+  <a href="https://github.com/Ytha2005/ForkLearn/releases/download/v1.0.10/ForkLearn-1.0.10-mac-arm64.dmg">
     <img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20.dmg-111827?style=for-the-badge&logo=apple&logoColor=white" alt="下载 macOS 版" />
   </a>
   &nbsp;
-  <a href="https://github.com/Ytha2005/ForkLearn/releases/download/v1.0.9/ForkLearn-1.0.9-win-x64-setup.exe">
+  <a href="https://github.com/Ytha2005/ForkLearn/releases/download/v1.0.10/ForkLearn-1.0.10-win-x64-setup.exe">
     <img src="https://img.shields.io/badge/Windows-x64%20.exe-2563eb?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 版" />
   </a>
 </p>
@@ -138,8 +138,8 @@
 
 | 平台 | 安装包 | 下载地址 |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon) | `ForkLearn-1.0.9-mac-arm64.dmg` | [官网下载](https://forklearn.ythqwq.xyz/#download) · [GitHub Releases](https://github.com/Ytha2005/ForkLearn/releases/latest) |
-| **Windows** (x64) | `ForkLearn-1.0.9-win-x64-setup.exe` | [官网下载](https://forklearn.ythqwq.xyz/#download) · [GitHub Releases](https://github.com/Ytha2005/ForkLearn/releases/latest) |
+| **macOS** (Apple Silicon) | `ForkLearn-1.0.10-mac-arm64.dmg` | [官网下载](https://forklearn.ythqwq.xyz/#download) · [GitHub Releases](https://github.com/Ytha2005/ForkLearn/releases/latest) |
+| **Windows** (x64) | `ForkLearn-1.0.10-win-x64-setup.exe` | [官网下载](https://forklearn.ythqwq.xyz/#download) · [GitHub Releases](https://github.com/Ytha2005/ForkLearn/releases/latest) |
 
 > [!TIP]
 > - 桌面版内置**跨平台增量热更新**（常规更新仅需约 1.7 MB，自动校验 SHA-256 并在异常时回滚），可在「设置 → 关于」一键升级。

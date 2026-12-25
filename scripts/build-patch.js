@@ -46,6 +46,7 @@ writeFileSync(patchPath,packed.buffer)
 
 const manifest={
   version,
+  mandatory:true,
   minShellVersion,
   ...(latestShellVersion?{latestShellVersion}:{}),
   ...(shellNotes?{shellNotes}:{}),

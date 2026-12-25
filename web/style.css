@@ -970,6 +970,11 @@ dialog:has(.onboardModal),dialog:has(.dsGuideWrap){width:min(94vw,560px);padding
 .updateModalHead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .updateVerBadge{font-size:12.5px;font-weight:650;padding:3px 10px;border-radius:999px;background:#e4f4ec;color:var(--green);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .updateTypePill{font-size:12px;font-weight:550;padding:3px 9px;border-radius:999px;background:#f2f5f3;color:var(--muted)}
+.updateTypePill.isMandatory{background:#fdecea;color:#a23c35;font-weight:650}
+.updateFallbackRow{display:flex;justify-content:flex-end}
+.updateFallbackLink{font-size:12.5px;font-weight:550;color:var(--green);text-decoration:none}
+.updateFallbackLink:hover{text-decoration:underline}
+dialog[data-mandatory="1"] footer #ok{min-width:160px}
 .updateThanksCard{padding:10px 12px;border-radius:10px;background:#f2faf6;border:1px solid #d2ebde;color:#1a5c44;font-size:13px;font-weight:550;line-height:1.5}
 .updateNotesList{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:13.5px;color:var(--ink);line-height:1.55}
 .updateNotesText{margin:0;font-size:13.5px;color:var(--ink)!important;line-height:1.6}
@@ -978,6 +983,8 @@ dialog:has(.onboardModal),dialog:has(.dsGuideWrap){width:min(94vw,560px);padding
 .updateModalStatus.isError{background:#fdf0ef;color:#b8322a}
 :root[data-theme="dark"] .updateVerBadge{background:#183c2f;color:#62d9af}
 :root[data-theme="dark"] .updateTypePill{background:#1d2b25;color:#a5bab1}
+:root[data-theme="dark"] .updateTypePill.isMandatory{background:#3d1d1b;color:#f5a39c}
+:root[data-theme="dark"] .updateFallbackLink{color:#62d9af}
 :root[data-theme="dark"] .updateThanksCard{background:#152c23;border-color:#26503f;color:#8ee6c6}
 :root[data-theme="dark"] .updateModalStatus{background:#163126;color:#7de0bc}
 :root[data-theme="dark"] .danger,:root[data-theme="dark"] #ok.danger{background:#b43f38;color:#ffffff}

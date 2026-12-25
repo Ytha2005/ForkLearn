@@ -408,4 +408,51 @@ test('新完整安装包通知（latestShellVersion）在热更已最新但底�
   })
   assert.equal(hotRes.available,true)
   assert.equal(hotRes.mode,'hot')
+  assert.equal(hotRes.mandatory,true,'默认应为强制更新')
+})
+
+test('强制更新清单含 Cloudflare R2 兜底，且服务端启动即并行预检并复用结果',async()=>{
+  const {DEFAULT_MANIFEST_URLS}=require('../hot-updater')
+  assert.ok(DEFAULT_MANIFEST_URLS.some(u=>u.includes('forklearn.ythqwq.xyz/update.json')))
+  assert.ok(DEFAULT_MANIFEST_URLS.some(u=>u.includes('.r2.dev/update.json')),'默认清单应包含 R2 根清单兜底')
+  assert.ok(DEFAULT_MANIFEST_URLS.some(u=>u.includes('github.com/Ytha2005/ForkLearn')))
+
+  const tmp=mkdtempSync(join(tmpdir(),'fl-prefetch-'))
+  let fetchCalls=0
+  const mockFetch=async()=>{
+    fetchCalls++
+    return {ok:true,status:200,json:async()=>({
+      version:'1.0.11',minShellVersion:'1.0.0',mandatory:true,notes:'强制更新测试',
+      patch:{size:1234,sha256:'b'.repeat(64),urls:['https://cnb.cool/Ytha2005/ForkLearn/-/releases/download/v1.0.11/p.flpatch']}
+    })}
+  }
+  const appSrv=createServer(async()=>({text:'ok'}),{list:()=>[],get:()=>null},{status:()=>({}),set:()=>{}},{
+    backupDir:tmp,
+    workspaces:join(tmp,'ws'),
+    directFetch:mockFetch,
+    appVersion:'1.0.10',
+    shellVersion:'1.0.10',
+    updatesDir:join(tmp,'updates'),
+    updateManifestUrls:['https://forklearn.ythqwq.xyz/update.json'],
+    autoUpdateCheck:true
+  })
+  await new Promise(ok=>appSrv.listen(0,'127.0.0.1',ok))
+  const port=appSrv.address().port
+  try{
+    await new Promise(r=>setTimeout(r,60))
+    assert.equal(fetchCalls,1,'createServer 启动时应立即并行预检 1 次 update.json')
+    const r=await fetch(`http://127.0.0.1:${port}/api/update/check`,{
+      method:'POST',
+      headers:{'X-ForkLearn-Agent':'api','Origin':`http://127.0.0.1:${port}`,'Content-Type':'text/plain'},
+      body:'{}'
+    })
+    const data=await r.json()
+    assert.equal(data.available,true)
+    assert.equal(data.mandatory,true)
+    assert.equal(data.latestVersion,'1.0.11')
+    assert.equal(fetchCalls,1,'首次 /api/update/check 应直接复用启动预检结果不重复发请求')
+  }finally{
+    appSrv.close()
+    rmSync(tmp,{recursive:true,force:true})
+  }
 })

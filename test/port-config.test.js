@@ -142,8 +142,10 @@ test('server.js 端口冲突时输出结构化 listen-error 码，且补丁/更�
   const appSrc=fs.readFileSync(join(__dirname,'../web/app.js'),'utf8')
   assert.match(appSrc,/感谢各位小伙伴的反馈和建议/,'更新弹窗与设置页检查更新应包含致谢文案')
   assert.match(appSrc,/function openUpdateModal\(/,'web/app.js 应内置统一更新弹窗')
-  assert.match(appSrc,/function startAutoUpdatePoller\(/,'web/app.js 应内置启动 1.5s 快检与定时轮询')
-  assert.match(appSrc,/dismissedUpdateKeys/,'更新弹窗稍后状态应仅存内存，下次启动再次弹出')
+  assert.match(appSrc,/function startAutoUpdatePoller\(/,'web/app.js 应内置启动 0ms 即检与定时轮询')
+  assert.match(appSrc,/mandatoryUpdateActive/,'更新弹窗应启用不可跳过的强制更新锁')
+  assert.match(appSrc,/addEventListener\('cancel'/,'强制更新弹窗应拦截 Escape 键关闭')
+  assert.match(appSrc,/runAutoUpdateCheck\(\{isStartup:true\}\)/,'启动时应 0ms 立即检查更新')
   assert.match(appSrc,/function onDialogClosed\(\)[\s\S]*closePopover[\s\S]*addEventListener\('close',onDialogClosed\)/,'关闭弹窗时应同步及异步兜底收起内部弹出的模型选择器')
 
   const studySrc=fs.readFileSync(join(__dirname,'../web/study.js'),'utf8')
