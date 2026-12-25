@@ -1,18 +1,18 @@
 {
-  "version": "1.0.9",
+  "version": "1.0.10",
   "releaseDate": "2026-12-25",
   "githubRepo": "Ytha2005/ForkLearn",
   "files": {
     "macArm64": {
       "label": "macOS 版",
       "arch": "Apple Silicon · .dmg",
-      "file": "ForkLearn-1.0.9-mac-arm64.dmg",
+      "file": "ForkLearn-1.0.10-mac-arm64.dmg",
       "size": "约 197 MB"
     },
     "winSetup": {
       "label": "Windows 版",
       "arch": "Windows 10/11 x64 · .exe",
-      "file": "ForkLearn-1.0.9-win-x64-setup.exe",
+      "file": "ForkLearn-1.0.10-win-x64-setup.exe",
       "size": "约 188 MB"
     }
   },
@@ -33,8 +33,8 @@
           "id": "cnb",
           "name": "腾讯云 CNB",
           "free": true,
-          "probeUrl": "https://cnb.cool/Ytha2005/ForkLearn/-/releases/download/v1.0.9/ping.txt",
-          "baseUrl": "https://cnb.cool/Ytha2005/ForkLearn/-/releases/download/v1.0.9",
+          "probeUrl": "https://cnb.cool/Ytha2005/ForkLearn/-/releases/download/v1.0.10/ping.txt",
+          "baseUrl": "https://cnb.cool/Ytha2005/ForkLearn/-/releases/download/v1.0.10",
           "ready": true
         },
         {
@@ -42,7 +42,7 @@
           "name": "Cloudflare R2",
           "free": true,
           "probeUrl": "https://pub-0bcec5e9a5f14388942210b643be958d.r2.dev/ping.txt",
-          "baseUrl": "https://pub-0bcec5e9a5f14388942210b643be958d.r2.dev/v1.0.9",
+          "baseUrl": "https://pub-0bcec5e9a5f14388942210b643be958d.r2.dev/v1.0.10",
           "ready": true
         },
         {
@@ -58,7 +58,7 @@
     {
       "id": "github",
       "name": "GitHub Releases",
-      "baseUrl": "https://github.com/Ytha2005/ForkLearn/releases/download/v1.0.9",
+      "baseUrl": "https://github.com/Ytha2005/ForkLearn/releases/download/v1.0.10",
       "releasePage": "https://github.com/Ytha2005/ForkLearn/releases/latest",
       "ready": true
     },
