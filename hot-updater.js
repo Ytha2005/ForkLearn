@@ -379,6 +379,7 @@ async function checkForHotUpdate({currentVersion,shellVersion,updatesDir,manifes
       return {
         ...base,
         available:true,
+        mandatory:false,
         mode:'shell',
         latestVersion:latestShell,
         notes:shellNotes||base.notes,

@@ -377,15 +377,16 @@ test('新完整安装包通知（latestShellVersion）在热更已最新但底�
   }
   const mockFetch=async()=>({ok:true,status:200,json:async()=>manifest})
 
-  // Case 1: User already hot-patched to 1.0.6 on shell 1.0.0 -> gets mode='shell' installer notice!
+  // Case 1: User already hot-patched to 1.0.6 on shell 1.0.0 -> gets non-mandatory mode='shell' installer notice even if manifest has mandatory:true!
   const shellRes=await checkForHotUpdate({
     currentVersion:'1.0.6',
     shellVersion:'1.0.0',
     manifestUrls:['https://forklearn.ythqwq.xyz/update.json'],
-    fetchImpl:mockFetch
+    fetchImpl:async()=>({ok:true,status:200,json:async()=>({...manifest,mandatory:true})})
   })
   assert.equal(shellRes.available,true)
   assert.equal(shellRes.mode,'shell')
+  assert.equal(shellRes.mandatory,false,'仅外层底座落后时不得强制阻塞使用')
   assert.equal(shellRes.latestVersion,'1.0.6')
   assert.match(shellRes.notes,/4818/)
 

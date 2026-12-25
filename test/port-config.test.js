@@ -144,6 +144,7 @@ test('server.js 端口冲突时输出结构化 listen-error 码，且补丁/更�
   assert.match(appSrc,/function openUpdateModal\(/,'web/app.js 应内置统一更新弹窗')
   assert.match(appSrc,/function startAutoUpdatePoller\(/,'web/app.js 应内置启动 0ms 即检与定时轮询')
   assert.match(appSrc,/mandatoryUpdateActive/,'更新弹窗应启用不可跳过的强制更新锁')
+  assert.match(appSrc,/r\.mode!=='shell'&&r\.mandatory!==false/,'前端必须双重确保 mode=shell 永不触发强制阻塞')
   assert.match(appSrc,/addEventListener\('cancel'/,'强制更新弹窗应拦截 Escape 键关闭')
   assert.match(appSrc,/runAutoUpdateCheck\(\{isStartup:true\}\)/,'启动时应 0ms 立即检查更新')
   assert.match(appSrc,/function onDialogClosed\(\)[\s\S]*closePopover[\s\S]*addEventListener\('close',onDialogClosed\)/,'关闭弹窗时应同步及异步兜底收起内部弹出的模型选择器')

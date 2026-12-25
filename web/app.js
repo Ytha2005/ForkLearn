@@ -634,7 +634,7 @@ function splitUpdateNotes(rawNotes) {
 function openUpdateModal(r) {
   if(!r?.available) return
   const key=`${r.mode}:${r.latestVersion}`
-  const isMandatory=r.mandatory!==false
+  const isMandatory=r.mode!=='shell'&&r.mandatory!==false
   if(dialog.open&&activeUpdateModalKey===key&&mandatoryUpdateActive) return
   if(!isMandatory&&dialog.open) {
     if(activeUpdateModalKey!==key) queuedUpdateModal=r
@@ -644,8 +644,12 @@ function openUpdateModal(r) {
   const isShell=r.mode==='shell'
   const {thanks,body}=splitUpdateNotes(r.notes)
   const verPill=isHot
-    ? (r.size?`强制更新 · 增量 ${(r.size/1024/1024).toFixed(1)} MB`:'强制更新 · 秒级增量')
-    : '强制更新 · 完整安装包'
+    ? (isMandatory
+      ? (r.size?`强制更新 · 增量 ${(r.size/1024/1024).toFixed(1)} MB`:'强制更新 · 秒级增量')
+      : (r.size?`增量更新 · ${(r.size/1024/1024).toFixed(1)} MB`:'秒级增量更新'))
+    : (isMandatory
+      ? '强制更新 · 完整安装包'
+      : (isShell?'新完整安装包':'重要版本更新'))
   const fromVer=isShell?(r.shellVersion||r.currentVersion):r.currentVersion
   const head=el('div','updateModalHead',
     el('span','updateVerBadge',`v${fromVer} → v${r.latestVersion}`),
@@ -664,8 +668,12 @@ function openUpdateModal(r) {
     }
   }
   const subHint=isHot
-    ? '为避免旧版本已知问题，需更新至最新版后继续使用（约 1.8 MB，几秒自动重启，个人资料与笔记完整保留）。'
-    : '当前安装包版本较旧，请前往官网下载最新版覆盖安装后继续使用（原有课程资料、笔记与密钥完整保留）。'
+    ? (isMandatory
+      ? '为避免旧版本已知问题，需更新至最新版后继续使用（约 1.8 MB，几秒自动重启，个人资料与笔记完整保留）。'
+      : '支持秒级增量更新，无需重新下载完整安装包；如暂不更新，下次启动将再次提醒。')
+    : (isMandatory
+      ? '当前安装包版本较旧，请前往官网下载最新版覆盖安装后继续使用（原有课程资料、笔记与密钥完整保留）。'
+      : (r.reason||'新版完整安装包已上线，请前往官网下载覆盖安装（个人课程数据与笔记保留不动）。'))
   items.push(el('p','updateSubHint',subHint))
   const progressLine=el('div','updateModalStatus','')
   progressLine.hidden=true
@@ -680,9 +688,9 @@ function openUpdateModal(r) {
   items.push(fallbackWrap)
 
   const title=isHot
-    ? `发现新版本 v${r.latestVersion}（必须更新）`
-    : `请升级完整安装包 v${r.latestVersion}`
-  const okLabel=isHot?'立即更新并重启':'前往官网下载最新版'
+    ? (isMandatory?`发现新版本 v${r.latestVersion}（必须更新）`:`发现新版本 v${r.latestVersion}`)
+    : (isMandatory?`请升级完整安装包 v${r.latestVersion}`:(isShell?`新完整安装包 v${r.latestVersion} 已发布`:`发现重要更新 v${r.latestVersion}`))
+  const okLabel=isHot?'立即更新并重启':(isMandatory?'前往官网下载最新版':'前往官网下载')
   const wrap=el('div','updateModalCard',...items)
   let updateSeq=''
   mandatoryUpdateActive=isMandatory
@@ -691,13 +699,18 @@ function openUpdateModal(r) {
   modal(title,[wrap],okLabel,()=>{
     if(!isHot) {
       window.open(r.fullDownloadUrl||'https://forklearn.ythqwq.xyz/#download','_blank','noopener')
+      if(!isMandatory) {
+        activeUpdateModalKey=''
+        return true
+      }
       progressLine.hidden=false
       progressLine.className='updateModalStatus'
       progressLine.textContent=`已在浏览器打开官网下载页，请下载并覆盖安装 v${r.latestVersion} 后重新打开 ForkLearn。`
       return false
     }
-    const okBtn=$('#ok')
+    const okBtn=$('#ok'), cancelBtn=$('dialog footer [data-act="cancel"]')
     if(okBtn) {okBtn.disabled=true;okBtn.textContent='正在下载更新…'}
+    if(cancelBtn&&!isMandatory) cancelBtn.disabled=true
     fallbackWrap.hidden=true
     progressLine.hidden=false
     progressLine.className='updateModalStatus'
@@ -706,9 +719,14 @@ function openUpdateModal(r) {
       if(!dialog.open||dialog.dataset.seq!==updateSeq) return
       progressLine.textContent=done.restarting
         ? `v${done.version} 已就绪，正在重启生效…`
-        : `v${done.version} 已安装，请重启应用生效。`
+        : (isMandatory?`v${done.version} 已安装，请重启应用生效。`:`v${done.version} 已安装，下次重启生效。`)
       if(!done.restarting) {
-        if(okBtn) {okBtn.disabled=true;okBtn.textContent='已安装，请重启生效'}
+        if(isMandatory) {
+          if(okBtn) {okBtn.disabled=true;okBtn.textContent='已安装，请重启生效'}
+        } else {
+          if(cancelBtn) {cancelBtn.disabled=false;cancelBtn.textContent='关闭'}
+          if(okBtn) okBtn.hidden=true
+        }
       }
     }).catch(err=>{
       if(!dialog.open||dialog.dataset.seq!==updateSeq) return
@@ -716,10 +734,15 @@ function openUpdateModal(r) {
       progressLine.textContent=err?.message||'增量更新失败，请点击重试或前往官网下载。'
       fallbackWrap.hidden=false
       if(okBtn) {okBtn.disabled=false;okBtn.textContent='重试更新'}
+      if(cancelBtn&&!isMandatory) cancelBtn.disabled=false
     })
     return false
   },false,{mandatory:isMandatory,allowDuringMandatoryUpdate:true})
   updateSeq=dialog.dataset.seq
+  if(!isMandatory) {
+    const cancelBtn=$('dialog footer [data-act="cancel"]')
+    if(cancelBtn) cancelBtn.textContent='稍后'
+  }
 }
 async function runAutoUpdateCheck({isStartup=false}={}) {
   if(local||autoUpdateInFlight) return false
