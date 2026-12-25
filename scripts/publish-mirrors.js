@@ -50,6 +50,7 @@ function loadConfig(envFile=DEFAULT_ENV_FILE){
     obsSk:get('OBS_SK'),
     panShareUrl:get('PAN_SHARE_URL'),
     panMacUrl:get('PAN_MAC_URL'),
+    panMacX64Url:get('PAN_MAC_X64_URL'),
     panWinUrl:get('PAN_WIN_URL'),
     siteSshTarget:get('SITE_SSH_TARGET')||'Tencent:/var/www/forklearn'
   }
@@ -102,11 +103,12 @@ function cacheControlFor(name){
 
 function collectReleaseArtifacts(releaseDir,version,{patchOnly=false}={}){
   const macFile=`ForkLearn-${version}-mac-arm64.dmg`
+  const macX64File=`ForkLearn-${version}-mac-x64.dmg`
   const winFile=`ForkLearn-${version}-win-x64-setup.exe`
   const patchFile=`ForkLearn-${version}-patch.flpatch`
   const pingPath=join(releaseDir,'ping.txt')
   if(!existsSync(pingPath)&&existsSync(releaseDir)) writeFileSync(pingPath,'ok\n')
-  const names=patchOnly?[patchFile,'update.json','ping.txt']:[macFile,winFile,patchFile,'update.json','ping.txt']
+  const names=patchOnly?[patchFile,'update.json','ping.txt']:[macFile,macX64File,winFile,patchFile,'update.json','ping.txt']
   const items=[]
   for(const name of names){
     const abs=join(releaseDir,name)
@@ -115,22 +117,32 @@ function collectReleaseArtifacts(releaseDir,version,{patchOnly=false}={}){
       items.push({name,abs,size:st.size})
     }
   }
-  return {macFile,winFile,patchFile,items}
+  return {macFile,macX64File,winFile,patchFile,items}
 }
 
 function formatSizeMb(bytes){
   return `约 ${Math.round(bytes/(1024*1024))} MB`
 }
 
-function buildUpdatedDownloadsJson(current,{version,releaseDate,artifacts,mirrorUrls,panShareUrl,panMacUrl,panWinUrl}){
+function buildUpdatedDownloadsJson(current,{version,releaseDate,artifacts,mirrorUrls,panShareUrl,panMacUrl,panMacX64Url,panWinUrl}){
   const next=JSON.parse(JSON.stringify(current))
   next.version=version
   next.releaseDate=releaseDate||new Date().toISOString().slice(0,10)
   const macItem=artifacts.items.find(i=>i.name===artifacts.macFile)
+  const macX64Item=artifacts.macX64File?artifacts.items.find(i=>i.name===artifacts.macX64File):null
   const winItem=artifacts.items.find(i=>i.name===artifacts.winFile)
   if(next.files?.macArm64){
     next.files.macArm64.file=artifacts.macFile
     if(macItem) next.files.macArm64.size=formatSizeMb(macItem.size)
+  }
+  if(artifacts.macX64File&&(next.files?.macX64||macX64Item)){
+    next.files=next.files||{}
+    const prev=next.files.macX64||{label:'macOS (Intel)',arch:'Intel 芯片 · .dmg',file:artifacts.macX64File,size:'约 205 MB'}
+    next.files.macX64={
+      ...prev,
+      file:artifacts.macX64File,
+      ...(macX64Item?{size:formatSizeMb(macX64Item.size)}:{})
+    }
   }
   if(next.files?.winSetup){
     next.files.winSetup.file=artifacts.winFile
@@ -169,10 +181,11 @@ function buildUpdatedDownloadsJson(current,{version,releaseDate,artifacts,mirror
 
   const pan=next.channels?.find(c=>c.id==='pan')
   if(pan){
-    if(panMacUrl||panWinUrl){
+    if(panMacUrl||panMacX64Url||panWinUrl){
       pan.shareUrls={
         ...(pan.shareUrls||{}),
         ...(panMacUrl?{macArm64:panMacUrl}:{}),
+        ...(panMacX64Url?{macX64:panMacX64Url}:{}),
         ...(panWinUrl?{winSetup:panWinUrl}:{})
       }
       delete pan.shareUrl
@@ -497,11 +510,9 @@ function main(){
   const updateJsonPath=join(releaseDir,'update.json')
   if(existsSync(updateJsonPath)){
     const curManifest=JSON.parse(readFileSync(updateJsonPath,'utf8'))
-    const hasFullInstallers=!patchOnly&&artifacts.items.some(i=>i.name===artifacts.macFile||i.name===artifacts.winFile)
     const nextManifest=buildUpdatedManifest(curManifest,{
       version,patchFile:artifacts.patchFile,mirrorUrls:combinedMirrorUrls,includeGithub:!patchOnly
     })
-    if(hasFullInstallers&&!nextManifest.latestShellVersion) nextManifest.latestShellVersion=version
     if(!dryRun){
       writeFileSync(updateJsonPath,JSON.stringify(nextManifest,null,2)+'\n')
       const upItem=artifacts.items.find(i=>i.name==='update.json')
@@ -536,6 +547,7 @@ function main(){
       mirrorUrls:uploadedUrls,
       panShareUrl:cfg.panShareUrl,
       panMacUrl:cfg.panMacUrl,
+      panMacX64Url:cfg.panMacX64Url,
       panWinUrl:cfg.panWinUrl
     })
     if(!dryRun){

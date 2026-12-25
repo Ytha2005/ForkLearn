@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, macos-15-intel, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,7 +30,7 @@ jobs:
       - run: npm test
 
   release:
-    name: Package Desktop (${{ matrix.os }})
+    name: Package Desktop (${{ matrix.artifact_name }})
     needs: test
     permissions:
       contents: write
@@ -41,8 +41,19 @@ jobs:
       matrix:
         include:
           - os: macos-latest
+            arch: arm64
+            mach_arch: arm64
+            artifact_name: forklearn-macos-arm64
             cmd: npx --yes electron-builder --mac dmg zip --arm64 --publish never
+          - os: macos-15-intel
+            arch: x64
+            mach_arch: x86_64
+            artifact_name: forklearn-macos-x64
+            cmd: npx --yes electron-builder --mac dmg zip --x64 --publish never
           - os: windows-latest
+            arch: x64
+            mach_arch: x64
+            artifact_name: forklearn-windows-x64
             cmd: npx --yes electron-builder --win nsis --x64 --publish never
     steps:
       - uses: actions/checkout@v4
@@ -58,15 +69,20 @@ jobs:
       - run: ${{ matrix.cmd }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      - name: Verify macOS DMG code signature
-        if: matrix.os == 'macos-latest'
+      - name: Verify macOS DMG code signature, architecture, and smoke test
+        if: runner.os == 'macOS'
         run: |
           set -euo pipefail
-          dmg="$(ls dist/ForkLearn-*-mac-arm64.dmg | head -n 1)"
+          dmg="$(ls dist/ForkLearn-*-mac-${{ matrix.arch }}.dmg | head -n 1)"
           test -n "$dmg"
           mnt="/tmp/fl-dmg-verify"
-          rm -rf "$mnt" && mkdir -p "$mnt"
-          cleanup() { hdiutil detach "$mnt" >/dev/null 2>&1 || true; rmdir "$mnt" >/dev/null 2>&1 || true; }
+          smoke_app="/tmp/fl-smoke-app"
+          smoke_data="/tmp/fl-smoke-data"
+          rm -rf "$mnt" "$smoke_app" "$smoke_data" && mkdir -p "$mnt" "$smoke_app" "$smoke_data"
+          cleanup() {
+            hdiutil detach "$mnt" >/dev/null 2>&1 || true
+            rm -rf "$mnt" "$smoke_app" "$smoke_data"
+          }
           trap cleanup EXIT
           hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null
           codesign --verify --deep --strict --verbose=2 "$mnt/ForkLearn.app"
@@ -74,9 +90,32 @@ jobs:
           echo "$info"
           grep -q "Identifier=local.forklearn.desktop" <<< "$info"
           grep -q "Sealed Resources version=2" <<< "$info"
+          expect="${{ matrix.mach_arch }}"
+          check_arch() {
+            local bin="$1"
+            test -f "$bin"
+            local got
+            got="$(lipo -archs "$bin")"
+            echo "arch($bin) = $got (expect $expect)"
+            grep -qw "$expect" <<< "$got"
+          }
+          check_arch "$mnt/ForkLearn.app/Contents/MacOS/ForkLearn"
+          check_arch "$mnt/ForkLearn.app/Contents/Resources/app/node_modules/onnxruntime-node/bin/napi-v6/darwin/${{ matrix.arch }}/onnxruntime_binding.node"
+          check_arch "$mnt/ForkLearn.app/Contents/Resources/app/node_modules/onnxruntime-node/bin/napi-v6/darwin/${{ matrix.arch }}/libonnxruntime.1.23.2.dylib"
+          canvas_nodes="$(find "$mnt/ForkLearn.app/Contents/Resources/app/node_modules" -name 'canvas.darwin-*.node' -type f)"
+          test -n "$canvas_nodes"
+          while IFS= read -r cn; do
+            check_arch "$cn"
+          done <<< "$canvas_nodes"
+          cp -R "$mnt/ForkLearn.app" "$smoke_app/ForkLearn.app"
+          xattr -cr "$smoke_app/ForkLearn.app"
+          FORKLEARN_HEADLESS=1 FORKLEARN_APP_DATA="$smoke_data" "$smoke_app/ForkLearn.app/Contents/MacOS/ForkLearn" --smoke
+      - name: Remove duplicate latest-mac.yml on Intel Mac job
+        if: matrix.os == 'macos-15-intel'
+        run: rm -f dist/latest-mac.yml
       - uses: actions/upload-artifact@v4
         with:
-          name: forklearn-${{ matrix.os }}
+          name: ${{ matrix.artifact_name }}
           path: |
             dist/*.dmg
             dist/*.zip

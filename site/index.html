@@ -6,7 +6,7 @@
   <title>ForkLearn — 整门课，对着课件学透</title>
   <meta name="description" content="ForkLearn：拖进课件、笔记与历年真题，自动生成大纲，逐页同步精讲、任意框选原图提问、真题自动提取与 AI 带图出题。" />
   <link rel="icon" type="image/png" href="assets/icon.png" />
-  <link rel="stylesheet" href="style.css?v=11" />
+  <link rel="stylesheet" href="style.css?v=12" />
 </head>
 <body>
   <header class="nav" id="nav">
@@ -396,18 +396,22 @@
           </svg>
 
           <h2 class="dl-title">下载 ForkLearn</h2>
-          <p class="dl-ver" id="dlVerLine">v1.0.10</p>
+          <p class="dl-ver" id="dlVerLine">v1.0.11</p>
           <p class="dl-support-banner">有问题请优先在设置中检查更新，反馈QQ：<strong>69923396</strong>。</p>
 
-          <!-- macOS & Windows Side-by-Side -->
+          <!-- macOS (Apple Silicon / Intel) & Windows Side-by-Side -->
           <div class="dl-actions">
             <a class="btn btn-primary btn-lg dl-os-btn" id="dlMacBtn" data-file-key="macArm64" href="#download">
-              <span class="dl-btn-main">下载 macOS 版</span>
-              <span class="dl-btn-sub" id="dlMacSub">Apple Silicon · 约 198 MB</span>
+              <span class="dl-btn-main">下载 macOS (M 芯片)</span>
+              <span class="dl-btn-sub" id="dlMacSub">Apple Silicon · 约 197 MB</span>
+            </a>
+            <a class="btn btn-outline btn-lg dl-os-btn" id="dlMacIntelBtn" data-file-key="macX64" href="#download">
+              <span class="dl-btn-main">下载 macOS (Intel)</span>
+              <span class="dl-btn-sub" id="dlMacIntelSub">Intel 芯片 · 约 205 MB</span>
             </a>
             <a class="btn btn-outline btn-lg dl-os-btn" id="dlWinBtn" data-file-key="winSetup" href="#download">
               <span class="dl-btn-main">下载 Windows 版</span>
-              <span class="dl-btn-sub" id="dlWinSub">Windows 10/11 x64 · 约 187 MB</span>
+              <span class="dl-btn-sub" id="dlWinSub">Windows 10/11 x64 · 约 188 MB</span>
             </a>
           </div>
 
@@ -522,7 +526,7 @@
     <div class="container footer-inner">
       <div class="footer-brand">
         <strong>ForkLearn</strong>
-        <span id="footerVer">v1.0.10 · macOS &amp; Windows</span>
+        <span id="footerVer">v1.0.11 · macOS &amp; Windows</span>
       </div>
       <div class="footer-links">
         <a href="https://github.com/Ytha2005/ForkLearn" target="_blank" rel="noopener">GitHub</a>
@@ -532,6 +536,6 @@
     </div>
   </footer>
 
-  <script src="app.js?v=11"></script>
+  <script src="app.js?v=12"></script>
 </body>
 </html>

@@ -319,10 +319,11 @@
   //   domestic mirrors (free CNB/R2 + Huawei OBS) and picks the fastest healthy mirror
   //   (preferring a free mirror whenever its latency is comparable to paid OBS).
   const FALLBACK_DL = {
-    version: '1.0.10',
+    version: '1.0.11',
     files: {
-      macArm64: { arch: 'Apple Silicon · .dmg', file: 'ForkLearn-1.0.10-mac-arm64.dmg', size: '约 197 MB' },
-      winSetup: { arch: 'Windows 10/11 x64 · .exe', file: 'ForkLearn-1.0.10-win-x64-setup.exe', size: '约 188 MB' }
+      macArm64: { arch: 'Apple Silicon · .dmg', file: 'ForkLearn-1.0.11-mac-arm64.dmg', size: '约 197 MB' },
+      macX64: { arch: 'Intel 芯片 · .dmg', file: 'ForkLearn-1.0.11-mac-x64.dmg', size: '约 205 MB' },
+      winSetup: { arch: 'Windows 10/11 x64 · .exe', file: 'ForkLearn-1.0.11-win-x64-setup.exe', size: '约 188 MB' }
     },
     speedTest: {
       githubProbeUrl: 'https://github.com/favicon.ico',
@@ -353,18 +354,21 @@
   const isWin = /Win/i.test(navigator.platform || navigator.userAgent);
 
   const dlMacBtn = document.getElementById('dlMacBtn');
+  const dlMacIntelBtn = document.getElementById('dlMacIntelBtn');
   const dlWinBtn = document.getElementById('dlWinBtn');
   const dlMacSub = document.getElementById('dlMacSub');
+  const dlMacIntelSub = document.getElementById('dlMacIntelSub');
   const dlWinSub = document.getElementById('dlWinSub');
   const dlVerLine = document.getElementById('dlVerLine');
   const footerVer = document.getElementById('footerVer');
   const dlNotice = document.getElementById('dlNotice');
   const chPills = [...document.querySelectorAll('#channelPills .ch-pill')];
 
-  // Emphasize visitor's current OS while keeping both side-by-side
+  // Emphasize visitor's current OS while keeping all three side-by-side
   if (isWin && dlMacBtn && dlWinBtn) {
     dlWinBtn.classList.replace('btn-outline', 'btn-primary');
     dlMacBtn.classList.replace('btn-primary', 'btn-outline');
+    dlMacIntelBtn?.classList.replace('btn-primary', 'btn-outline');
   }
 
   function getChannel(id) {
@@ -402,6 +406,7 @@
     if (ch.baseUrl && f?.file) return ch.baseUrl.replace(/\/+$/, '') + '/' + encodeURIComponent(f.file);
     if (ch.shareUrls?.[fileKey]) return ch.shareUrls[fileKey];
     if (ch.shareUrl) return ch.shareUrl;
+    if (channelId === 'pan') return resolveUrl('cn', fileKey) || resolveUrl('github', fileKey);
     if (ch.releasePage) return ch.releasePage;
     return '';
   }
@@ -411,7 +416,7 @@
     if (!/^https?:$/i.test(location.protocol) || !/^forklearn\.ythqwq\.xyz$/i.test(location.hostname)) {
       return directUrl;
     }
-    const plat = fileKey === 'macArm64' ? 'mac' : (fileKey === 'winSetup' ? 'win' : '');
+    const plat = fileKey === 'macArm64' ? 'mac' : (fileKey === 'macX64' ? 'mac-x64' : (fileKey === 'winSetup' ? 'win' : ''));
     if (!plat) return directUrl;
     const params = new URLSearchParams();
     params.set('ch', channelId);
@@ -425,13 +430,14 @@
 
   function renderDownload() {
     chPills.forEach(p => p.classList.toggle('is-active', p.dataset.ch === activeChannel));
-    const v = dlConfig.version || '1.0.10';
+    const v = dlConfig.version || '1.0.11';
     if (dlVerLine) dlVerLine.textContent = `v${v}`;
     if (footerVer) footerVer.textContent = `v${v} · macOS & Windows`;
     if (dlMacSub && dlConfig.files?.macArm64) dlMacSub.textContent = `${dlConfig.files.macArm64.arch} · ${dlConfig.files.macArm64.size}`;
+    if (dlMacIntelSub && dlConfig.files?.macX64) dlMacIntelSub.textContent = `${dlConfig.files.macX64.arch} · ${dlConfig.files.macX64.size}`;
     if (dlWinSub && dlConfig.files?.winSetup) dlWinSub.textContent = `${dlConfig.files.winSetup.arch} · ${dlConfig.files.winSetup.size}`;
 
-    for (const btn of [dlMacBtn, dlWinBtn]) {
+    for (const btn of [dlMacBtn, dlMacIntelBtn, dlWinBtn]) {
       if (!btn) continue;
       const u = resolveUrl(activeChannel, btn.dataset.fileKey);
       btn.href = buildTrackedDownloadHref(activeChannel, btn.dataset.fileKey, u);
@@ -532,6 +538,7 @@
     renderDownload();
   }));
   dlMacBtn?.addEventListener('click', handleDownloadClick);
+  dlMacIntelBtn?.addEventListener('click', handleDownloadClick);
   dlWinBtn?.addEventListener('click', handleDownloadClick);
 
   fetch('downloads.json')

@@ -313,10 +313,12 @@ test('publish-mirrors 三国内镜像（CNB + R2 + OBS）正确生成 downloads.
   }
   const artifacts={
     macFile:'ForkLearn-1.0.0-mac-arm64.dmg',
+    macX64File:'ForkLearn-1.0.0-mac-x64.dmg',
     winFile:'ForkLearn-1.0.0-win-x64-setup.exe',
     patchFile:'ForkLearn-1.0.0-patch.flpatch',
     items:[
       {name:'ForkLearn-1.0.0-mac-arm64.dmg',size:208047595},
+      {name:'ForkLearn-1.0.0-mac-x64.dmg',size:215000000},
       {name:'ForkLearn-1.0.0-win-x64-setup.exe',size:197366056}
     ]
   }
@@ -324,6 +326,8 @@ test('publish-mirrors 三国内镜像（CNB + R2 + OBS）正确生成 downloads.
     version:'1.0.0',releaseDate:'2026-12-22',artifacts,mirrorUrls,
     panShareUrl:'https://www.123pan.com/s/demo'
   })
+  assert.equal(nextDl.files.macX64.file,'ForkLearn-1.0.0-mac-x64.dmg')
+  assert.equal(nextDl.files.macX64.size,'约 205 MB')
   const cn=nextDl.channels.find(c=>c.id==='cn')
   assert.equal(cn.ready,true)
   assert.deepEqual(cn.mirrors.map(m=>[m.id,m.free,m.ready]),[

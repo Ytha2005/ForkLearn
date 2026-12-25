@@ -97,10 +97,17 @@ test('macOS packaging config enables afterPack hook, disables unsigned hardenedR
   assert.match(yml,/hardenedRuntime:\s*false/)
 
   const ci=fs.readFileSync(join(root,'.github','workflows','ci.yml'),'utf8')
+  assert.match(ci,/macos-15-intel/)
+  assert.match(ci,/--x64/)
+  assert.match(ci,/lipo -archs/)
+  assert.match(ci,/--smoke/)
   assert.match(ci,/Verify macOS DMG code signature/)
   assert.match(ci,/codesign --verify --deep --strict/)
   assert.match(ci,/Identifier=local\.forklearn\.desktop/)
   assert.match(ci,/Sealed Resources version=2/)
+
+  const pkg=JSON.parse(fs.readFileSync(join(root,'package.json'),'utf8'))
+  assert.equal(pkg.dependencies['onnxruntime-node'],'1.23.2','onnxruntime-node 必须固定为 1.23.2 以包含 darwin/x64 原生库')
 
   const buildSh=fs.readFileSync(join(root,'desktop','build.sh'),'utf8')
   assert.match(buildSh,/xattr -cr "\$built"/)

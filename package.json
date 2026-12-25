@@ -1,6 +1,6 @@
 {
   "name": "forklearn",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "description": "Local-first AI study and branching dialogue desktop app",
   "author": "Tianhao Yang <yth_yth@126.com>",
   "license": "PolyForm-Noncommercial-1.0.0",
@@ -36,7 +36,7 @@
     "katex": "^0.19.1",
     "markdown-it": "^15.0.3",
     "modern-screenshot": "^4.7.0",
-    "onnxruntime-node": "^1.31.1",
+    "onnxruntime-node": "1.23.2",
     "pdfjs-dist": "^5.7.284",
     "pptxviewjs": "^1.2.0",
     "ppu-paddle-ocr": "^6.11.0",

@@ -138,8 +138,9 @@
 
 | 平台 | 安装包 | 下载地址 |
 | :--- | :--- | :--- |
-| **macOS** (Apple Silicon) | `ForkLearn-1.0.10-mac-arm64.dmg` | [官网下载](https://forklearn.ythqwq.xyz/#download) · [GitHub Releases](https://github.com/Ytha2005/ForkLearn/releases/latest) |
-| **Windows** (x64) | `ForkLearn-1.0.10-win-x64-setup.exe` | [官网下载](https://forklearn.ythqwq.xyz/#download) · [GitHub Releases](https://github.com/Ytha2005/ForkLearn/releases/latest) |
+| **macOS** (Apple Silicon / M 芯片) | `ForkLearn-1.0.11-mac-arm64.dmg` | [官网下载](https://forklearn.ythqwq.xyz/#download) · [GitHub Releases](https://github.com/Ytha2005/ForkLearn/releases/latest) |
+| **macOS** (Intel 芯片) | `ForkLearn-1.0.11-mac-x64.dmg` | [官网下载](https://forklearn.ythqwq.xyz/#download) · [GitHub Releases](https://github.com/Ytha2005/ForkLearn/releases/latest) |
+| **Windows** (x64) | `ForkLearn-1.0.11-win-x64-setup.exe` | [官网下载](https://forklearn.ythqwq.xyz/#download) · [GitHub Releases](https://github.com/Ytha2005/ForkLearn/releases/latest) |
 
 > [!TIP]
 > - 桌面版内置**跨平台增量热更新**（常规更新仅需约 1.7 MB，自动校验 SHA-256 并在异常时回滚），可在「设置 → 关于」一键升级。
