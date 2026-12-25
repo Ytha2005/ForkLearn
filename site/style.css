@@ -414,39 +414,53 @@ html[data-theme="dark"] .dl-support-banner { border-color: rgba(69, 194, 151, 0.
 
 .dl-notice { margin: 14px 0 0; font-size: 12.5px; color: var(--accent); min-height: 19px; }
 .dl-mac-tip {
-  margin: 14px auto 0;
-  max-width: 520px;
+  margin: 18px auto 0;
+  max-width: 600px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
   text-align: left;
   font-size: 14px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 .dl-mac-tip summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   cursor: pointer;
   list-style: none;
-  text-align: center;
-  font-size: 15px;
+  font-size: 15.5px;
   font-weight: 600;
-  color: var(--ink-2);
+  color: var(--ink);
   transition: color 0.2s ease;
 }
 .dl-mac-tip summary::-webkit-details-marker { display: none; }
+.dl-mac-tip summary::after { content: "+"; font-size: 18px; font-weight: 500; color: var(--ink-3); line-height: 1; }
+.dl-mac-tip[open] summary::after { content: "−"; color: var(--accent); }
 .dl-mac-tip summary:hover,
 .dl-mac-tip[open] summary { color: var(--accent); }
-.dl-mac-tip p {
-  margin: 10px 0 8px;
-  line-height: 1.55;
-  font-size: 13.5px;
+.dl-tip-list {
+  margin: 12px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  line-height: 1.6;
+  font-size: 14px;
   color: var(--ink-2);
-  text-align: center;
 }
+.dl-tip-list li strong { color: var(--ink); font-weight: 600; }
 .dl-mac-cmd {
+  margin-top: 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 7px 9px 7px 12px;
   border-radius: 10px;
-  background: var(--surface-2);
+  background: var(--surface);
   border: 1px solid var(--line);
 }
 .dl-mac-cmd code {
@@ -687,6 +701,9 @@ html[data-theme="dark"] .dl-support-banner { border-color: rgba(69, 194, 151, 0.
   .dl-os-btn { flex: none; width: 100%; max-width: none; }
   .ch-pills { gap: 6px; }
   .ch-pill { padding: 5px 11px; font-size: 12px; }
+  .dl-mac-tip { padding: 12px 14px; }
+  .dl-mac-tip summary { font-size: 14.5px; }
+  .dl-tip-list { font-size: 13.5px; }
   .guide-sec { padding: 60px 0 72px; }
   .guide-lead { font-size: 14.5px; }
   .guide-grid { margin-top: 26px; grid-template-columns: 1fr; gap: 12px; }

@@ -143,7 +143,7 @@
 
 > [!TIP]
 > - 桌面版内置**跨平台增量热更新**（常规更新仅需约 1.7 MB，自动校验 SHA-256 并在异常时回滚），可在「设置 → 关于」一键升级。
-> - 首次安装如遇到未公证提示：macOS 拖入「应用程序」后在终端运行一次 `xattr -cr /Applications/ForkLearn.app` 即可打开；Windows 在 SmartScreen 弹窗中点击「更多信息 → 仍要运行」。
+> - 下载与首次安装如遇到拦截或未公证提示：浏览器下载时点击「保留 / 信任此文件」；macOS 拖入「应用程序」后在终端运行一次 `xattr -cr /Applications/ForkLearn.app` 即可打开；Windows 在 SmartScreen 弹窗中点击「更多信息 → 仍要运行」。
 
 <br />
 

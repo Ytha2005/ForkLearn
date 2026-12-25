@@ -6,7 +6,7 @@
   <title>ForkLearn — 整门课，对着课件学透</title>
   <meta name="description" content="ForkLearn：拖进课件、笔记与历年真题，自动生成大纲，逐页同步精讲、任意框选原图提问、真题自动提取与 AI 带图出题。" />
   <link rel="icon" type="image/png" href="assets/icon.png" />
-  <link rel="stylesheet" href="style.css?v=10" />
+  <link rel="stylesheet" href="style.css?v=11" />
 </head>
 <body>
   <header class="nav" id="nav">
@@ -421,13 +421,19 @@
           </div>
 
           <p class="dl-notice" id="dlNotice" aria-live="polite"></p>
-          <details class="dl-mac-tip">
-            <summary>macOS 首次打开提示“已损坏”？</summary>
-            <p>开源免费版未购 Apple 公证证书，拖入「应用程序」后在终端运行一次即可正常打开：</p>
-            <div class="dl-mac-cmd">
-              <code>xattr -cr /Applications/ForkLearn.app</code>
-              <button type="button" id="copyMacFixBtn" data-cmd="xattr -cr /Applications/ForkLearn.app">复制命令</button>
-            </div>
+          <details class="dl-mac-tip" open>
+            <summary>下载拦截或首次安装提示未公证？</summary>
+            <ul class="dl-tip-list">
+              <li><strong>浏览器下载拦截</strong>：若提示「不常下载 / 无法安全下载」，请点击「保留 / 仍然保留 / 信任此文件」继续下载。</li>
+              <li><strong>Windows 首次安装</strong>：若弹出 SmartScreen 保护提示，请点击「更多信息 → 仍要运行」。</li>
+              <li>
+                <strong>macOS 首次打开提示“已损坏”</strong>：开源免费版未购 Apple 公证证书，拖入「应用程序」后在终端运行一次即可打开：
+                <div class="dl-mac-cmd">
+                  <code>xattr -cr /Applications/ForkLearn.app</code>
+                  <button type="button" id="copyMacFixBtn" data-cmd="xattr -cr /Applications/ForkLearn.app">复制命令</button>
+                </div>
+              </li>
+            </ul>
           </details>
         </div>
       </div>
