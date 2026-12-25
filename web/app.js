@@ -60,6 +60,59 @@ function notice(text,undo,extraActions=null) {
   timer=setTimeout(()=>toast.hidden=true,(undo||extraActions?.length)?6500:3200)
 }
 let modalSeq=0
+function ensureDialogFooter() {
+  const form=$('#modal')
+  if(!form) return {foot:null,okBtn:null,cancelBtn:null}
+  let foot=form.querySelector('footer')
+  if(!foot) {
+    foot=el('footer')
+    form.append(foot)
+  }
+  let cancelBtn=foot.querySelector('[data-act="cancel"]')
+  if(!cancelBtn) {
+    cancelBtn=el('button','border','取消')
+    cancelBtn.type='button'
+    cancelBtn.dataset.act='cancel'
+    cancelBtn.onclick=()=>{dialog.close();onDialogClosed()}
+    foot.prepend(cancelBtn)
+  }
+  let okBtn=foot.querySelector('#ok')
+  if(!okBtn) {
+    okBtn=el('button','primary','确定')
+    okBtn.type='submit'
+    okBtn.id='ok'
+    foot.append(okBtn)
+  }
+  return {foot,okBtn,cancelBtn}
+}
+function restoreFooterVisible(foot,okBtn,cancelBtn,showOk=true) {
+  if(foot) {
+    foot.hidden=!showOk
+    if(showOk) foot.removeAttribute('hidden')
+    foot.style.display=''
+    foot.style.visibility=''
+    foot.style.opacity=''
+  }
+  if(okBtn) {
+    okBtn.hidden=!showOk
+    if(showOk) okBtn.removeAttribute('hidden')
+    okBtn.style.display=''
+    okBtn.style.visibility=''
+    okBtn.style.opacity=''
+    okBtn.type='submit'
+    okBtn.onclick=null
+    okBtn.disabled=false
+  }
+  if(cancelBtn) {
+    cancelBtn.hidden=false
+    cancelBtn.removeAttribute('hidden')
+    cancelBtn.disabled=false
+    cancelBtn.style.display=''
+    cancelBtn.style.visibility=''
+    cancelBtn.style.opacity=''
+    cancelBtn.textContent='取消'
+  }
+}
 function modal(title,items,ok,submit,danger=false) {
   if(typeof closePopover==='function') closePopover()
   if(activeUpdateModalKey) activeUpdateModalKey=''
@@ -69,16 +122,12 @@ function modal(title,items,ok,submit,danger=false) {
   const error=el('div','error')
   error.hidden=true
   $('#body').replaceChildren(...items,error)
-  const foot=$('dialog footer')
-  if(foot){foot.hidden=!ok;foot.style.display=''}
-  const okBtn=$('#ok')
-  okBtn.hidden=!ok
-  okBtn.style.display=''
-  okBtn.textContent=ok||''
-  okBtn.disabled=false
-  okBtn.classList.toggle('danger',danger)
-  const cancelBtn=$('dialog footer [data-act="cancel"]')
-  if(cancelBtn){cancelBtn.hidden=false;cancelBtn.disabled=false;cancelBtn.style.display='';cancelBtn.textContent='取消'}
+  const {foot,okBtn,cancelBtn}=ensureDialogFooter()
+  restoreFooterVisible(foot,okBtn,cancelBtn,Boolean(ok))
+  if(okBtn) {
+    okBtn.textContent=ok||''
+    okBtn.className='primary'+(danger?' danger':'')
+  }
   $('#modal').onsubmit=e=>{
     e.preventDefault()
     if(!ok||typeof submit!=='function') return
@@ -88,18 +137,16 @@ function modal(title,items,ok,submit,danger=false) {
   }
   if(!dialog.open) dialog.showModal()
   $('#body').scrollTop=0
-  $('#body input:not([type=file]),#body textarea')?.focus()
+  const firstInput=$('#body input:not([type=file]),#body textarea')
+  if(firstInput) firstInput.focus()
+  else if(danger&&cancelBtn) cancelBtn.focus()
 }
 function onDialogClosed() {
   // Guard against queued async 'close' events firing AFTER a new modal has already opened synchronously!
   if(dialog.open) return
   if(typeof closePopover==='function') closePopover()
-  const foot=$('dialog footer')
-  if(foot){foot.hidden=false;foot.style.display=''}
-  const okBtn=$('#ok')
-  if(okBtn){okBtn.hidden=false;okBtn.disabled=false;okBtn.style.display=''}
-  const cancelBtn=$('dialog footer [data-act="cancel"]')
-  if(cancelBtn){cancelBtn.hidden=false;cancelBtn.disabled=false;cancelBtn.style.display='';cancelBtn.textContent='取消'}
+  const {foot,okBtn,cancelBtn}=ensureDialogFooter()
+  restoreFooterVisible(foot,okBtn,cancelBtn,true)
   if(activeUpdateModalKey){
     dismissedUpdateKeys.add(activeUpdateModalKey)
     activeUpdateModalKey=''

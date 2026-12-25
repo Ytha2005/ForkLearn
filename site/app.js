@@ -319,10 +319,10 @@
   //   domestic mirrors (free CNB/R2 + Huawei OBS) and picks the fastest healthy mirror
   //   (preferring a free mirror whenever its latency is comparable to paid OBS).
   const FALLBACK_DL = {
-    version: '1.0.0',
+    version: '1.0.9',
     files: {
-      macArm64: { arch: 'Apple Silicon · .dmg', file: 'ForkLearn-1.0.0-mac-arm64.dmg', size: '约 198 MB' },
-      winSetup: { arch: 'Windows 10/11 x64 · .exe', file: 'ForkLearn-1.0.0-win-x64-setup.exe', size: '约 187 MB' }
+      macArm64: { arch: 'Apple Silicon · .dmg', file: 'ForkLearn-1.0.9-mac-arm64.dmg', size: '约 198 MB' },
+      winSetup: { arch: 'Windows 10/11 x64 · .exe', file: 'ForkLearn-1.0.9-win-x64-setup.exe', size: '约 187 MB' }
     },
     speedTest: {
       githubProbeUrl: 'https://github.com/favicon.ico',
@@ -425,7 +425,7 @@
 
   function renderDownload() {
     chPills.forEach(p => p.classList.toggle('is-active', p.dataset.ch === activeChannel));
-    const v = dlConfig.version || '1.0.0';
+    const v = dlConfig.version || '1.0.9';
     if (dlVerLine) dlVerLine.textContent = `v${v}`;
     if (footerVer) footerVer.textContent = `v${v} · macOS & Windows`;
     if (dlMacSub && dlConfig.files?.macArm64) dlMacSub.textContent = `${dlConfig.files.macArm64.arch} · ${dlConfig.files.macArm64.size}`;
@@ -543,7 +543,22 @@
       runSilentRouteProbe();
     });
 
-  // 7. Click-to-copy Feedback QQ in footer
+  // 7. Click-to-copy macOS Gatekeeper fix command & Feedback QQ
+  const copyMacFixBtn = document.getElementById('copyMacFixBtn');
+  copyMacFixBtn?.addEventListener('click', async () => {
+    const cmd = copyMacFixBtn.dataset.cmd || 'xattr -cr /Applications/ForkLearn.app';
+    try {
+      await navigator.clipboard.writeText(cmd);
+      const orig = copyMacFixBtn.textContent;
+      copyMacFixBtn.textContent = '已复制 ✓';
+      copyMacFixBtn.classList.add('is-copied');
+      setTimeout(() => {
+        copyMacFixBtn.textContent = orig;
+        copyMacFixBtn.classList.remove('is-copied');
+      }, 1800);
+    } catch {}
+  });
+
   const copyQqBtn = document.getElementById('copyQqBtn');
   copyQqBtn?.addEventListener('click', async () => {
     const qq = copyQqBtn.dataset.qq || '69923396';

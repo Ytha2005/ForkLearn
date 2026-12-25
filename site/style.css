@@ -398,6 +398,63 @@ html[data-theme="dark"] .ve-b1 { background: rgba(235, 87, 87, 0.2); color: #f68
 .ch-pill.is-active { background: var(--accent-soft); border-color: rgba(46, 166, 131, 0.42); color: var(--accent); font-weight: 600; }
 
 .dl-notice { margin: 14px 0 0; font-size: 12.5px; color: var(--accent); min-height: 19px; }
+.dl-mac-tip {
+  margin: 12px auto 0;
+  max-width: 480px;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+.dl-mac-tip summary {
+  cursor: pointer;
+  list-style: none;
+  text-align: center;
+  color: var(--ink-3);
+  transition: color 0.2s ease;
+}
+.dl-mac-tip summary::-webkit-details-marker { display: none; }
+.dl-mac-tip summary:hover,
+.dl-mac-tip[open] summary { color: var(--ink-2); }
+.dl-mac-tip p {
+  margin: 10px 0 8px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  text-align: center;
+}
+.dl-mac-cmd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px 7px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.dl-mac-cmd code {
+  font-family: var(--mono);
+  font-size: 11.8px;
+  color: var(--ink);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.dl-mac-cmd button {
+  flex: none;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+.dl-mac-cmd button:hover,
+.dl-mac-cmd button.is-copied {
+  border-color: var(--accent);
+  color: var(--accent);
+}
 
 /* Beginner DeepSeek API Guide */
 .guide-sec { padding: 92px 0 104px; }

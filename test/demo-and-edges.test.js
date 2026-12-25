@@ -283,11 +283,12 @@ test('vault.js 损坏密文/损坏密钥自愈与 diagnostics.js 多平台路径
 
 test('modal() 严格重置共享 #ok 按钮显隐与提交守卫，防止「导入资料」后全局弹窗确定键消失',()=>{
   const appSrc=fs.readFileSync(join(__dirname,'../web/app.js'),'utf8')
-  const modalBlock=appSrc.slice(appSrc.indexOf('function modal('),appSrc.indexOf('function copy('))
-  assert.match(modalBlock,/okBtn\.hidden=!ok/,'modal() 必须重置 #ok.hidden')
-  assert.match(modalBlock,/okBtn\.disabled=false/,'modal() 必须重置 #ok.disabled')
-  assert.match(modalBlock,/typeof submit!=='function'/,'无 submit 回调的弹窗回车不得抛错')
-  assert.match(modalBlock,/okBtn\.hidden=false[\s\S]*addEventListener\('close',onDialogClosed\)|addEventListener\('close'[\s\S]*okBtn\.hidden=false/,'dialog 关闭后必须兜底恢复 #ok 可见')
+  const helperBlock=appSrc.slice(appSrc.indexOf('function ensureDialogFooter('),appSrc.indexOf('function copy('))
+  assert.match(helperBlock,/okBtn\.hidden=!showOk/,'restoreFooterVisible 必须重置 #ok.hidden')
+  assert.match(helperBlock,/okBtn\.disabled=false/,'restoreFooterVisible 必须重置 #ok.disabled')
+  assert.match(helperBlock,/restoreFooterVisible\(foot,okBtn,cancelBtn,Boolean\(ok\)\)/,'modal() 必须通过 restoreFooterVisible 重置底栏')
+  assert.match(helperBlock,/typeof submit!=='function'/,'无 submit 回调的弹窗回车不得抛错')
+  assert.match(helperBlock,/restoreFooterVisible\(foot,okBtn,cancelBtn,true\)[\s\S]*addEventListener\('close',onDialogClosed\)/,'dialog 关闭后必须兜底恢复 #ok 可见')
 
   const studySrc=fs.readFileSync(join(__dirname,'../web/study.js'),'utf8')
   const syncBlock=studySrc.slice(studySrc.indexOf('const syncFooter=()=>{'),studySrc.indexOf('const drawTab=()=>{'))

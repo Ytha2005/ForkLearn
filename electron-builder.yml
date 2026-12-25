@@ -3,6 +3,7 @@ productName: ForkLearn
 copyright: Copyright © ForkLearn Contributors
 asar: false
 npmRebuild: false
+afterPack: scripts/after-pack-mac.js
 protocols:
   - name: ForkLearn
     schemes:
@@ -66,7 +67,9 @@ mac:
       arch:
         - arm64
         - x64
-  hardenedRuntime: true
+  # Disabled for unsigned ad-hoc builds so native addons (onnxruntime-node / @napi-rs/canvas) load cleanly.
+  # Enable together with proper entitlements when signing/notarizing with a Developer ID certificate.
+  hardenedRuntime: false
   gatekeeperAssess: false
 win:
   icon: desktop/icon.ico

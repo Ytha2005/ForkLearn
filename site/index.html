@@ -6,7 +6,7 @@
   <title>ForkLearn — 整门课，对着课件学透</title>
   <meta name="description" content="ForkLearn：拖进课件、笔记与历年真题，自动生成大纲，逐页同步精讲、任意框选原图提问、真题自动提取与 AI 带图出题。" />
   <link rel="icon" type="image/png" href="assets/icon.png" />
-  <link rel="stylesheet" href="style.css?v=7" />
+  <link rel="stylesheet" href="style.css?v=8" />
 </head>
 <body>
   <header class="nav" id="nav">
@@ -396,7 +396,7 @@
           </svg>
 
           <h2 class="dl-title">下载 ForkLearn</h2>
-          <p class="dl-ver" id="dlVerLine">v1.0.0</p>
+          <p class="dl-ver" id="dlVerLine">v1.0.9</p>
 
           <!-- macOS & Windows Side-by-Side -->
           <div class="dl-actions">
@@ -420,6 +420,14 @@
           </div>
 
           <p class="dl-notice" id="dlNotice" aria-live="polite"></p>
+          <details class="dl-mac-tip">
+            <summary>macOS 首次打开提示“已损坏”？</summary>
+            <p>开源免费版未购 Apple 公证证书，拖入「应用程序」后在终端运行一次即可正常打开：</p>
+            <div class="dl-mac-cmd">
+              <code>xattr -cr /Applications/ForkLearn.app</code>
+              <button type="button" id="copyMacFixBtn" data-cmd="xattr -cr /Applications/ForkLearn.app">复制命令</button>
+            </div>
+          </details>
         </div>
       </div>
     </section>
@@ -507,7 +515,7 @@
     <div class="container footer-inner">
       <div class="footer-brand">
         <strong>ForkLearn</strong>
-        <span id="footerVer">v1.0.0 · macOS &amp; Windows</span>
+        <span id="footerVer">v1.0.9 · macOS &amp; Windows</span>
       </div>
       <div class="footer-links">
         <a href="https://github.com/Ytha2005/ForkLearn" target="_blank" rel="noopener">GitHub</a>
@@ -517,6 +525,6 @@
     </div>
   </footer>
 
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

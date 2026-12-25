@@ -3452,11 +3452,12 @@ const Study=(()=>{
   }
 
   // Unified material importer: local files, ZYXF share link import, and AI-collected materials.
-  function importMaterialModal(r,initialTab='file',filePicker=null){
+  function importMaterialModal(r,initialTab='file',_externalFilePicker=null){
     const s=r.study,u=ui(r)
     let tab=initialTab==='ai'?'ai':(initialTab==='link'&&!local?'link':'file')
     const segBar=box('importSegs'),paneWrap=box('importBody')
-    const picker=filePicker||(()=>{
+    // Always use a modal-scoped picker so selecting files reliably closes the dialog first.
+    const picker=(()=>{
       const p=el('input');p.type='file';p.hidden=true;p.multiple=true
       p.accept='.pdf,.ppt,.pptx,.pptm,.pps,.ppsx,.doc,.docx,.docm,.odt,.odp,.rtf,.txt,.md,.markdown,.epub,.png,.jpg,.jpeg,.webp,.bmp'
       p.onchange=()=>{dialog.close();addFiles(r,[...p.files])}
@@ -4804,8 +4805,12 @@ const Study=(()=>{
     const remove=btn('移除资料',()=>modal('移除这份资料？',[hint('同时移除对应大纲，已有笔记和练习保留。')],'移除',()=>{
       s.docs=s.docs.filter(t=>t!==d);s.sections=s.sections.filter(t=>t.doc!==d.id)
       for(const c of s.sections)if(c.links)c.links=c.links.filter(l=>l.doc!==d.id)
+      evictDocPdfProxy(r,d)
+      if(ui(r).viewDoc===d)ui(r).viewDoc=null
       s.doc=s.docs[0]?.id;s.i=0
-      refresh(r);file(r,d,'delete').catch(()=>notice('资料副本清理失败'))
+      save();refresh(r);render()
+      notice('已移除资料「'+F.cut(d.name,20)+'」')
+      file(r,d,'delete').catch(()=>notice('资料副本清理失败'))
     },true),'danger')
     const tools=row(remove)
     if(d.generated)tools.append(btn('导出讲义',()=>download(d.name+'.md',new Blob([d.pages.map(p=>p.text).join('\n\n')],{type:'text/markdown'}))))

@@ -120,6 +120,7 @@ dialog::backdrop{background:#12251e4d}
 #body p{margin:0;color:var(--muted);font-size:13px}
 footer{display:flex;justify-content:end;gap:10px;padding-top:4px}footer button,.border{padding:8px 15px}
 .border{border:1px solid var(--line)}.danger,#ok.danger{background:#a23c35;color:white}
+.danger:hover,#ok.danger:hover{background:#8c2f29;color:white}
 .error{color:#b43a30}.small{font-size:12px;color:var(--muted)}
 @media(max-width:1080px){
   aside,.collapsed aside{display:none}#toggle{display:flex}
@@ -979,4 +980,6 @@ dialog:has(.onboardModal),dialog:has(.dsGuideWrap){width:min(94vw,560px);padding
 :root[data-theme="dark"] .updateTypePill{background:#1d2b25;color:#a5bab1}
 :root[data-theme="dark"] .updateThanksCard{background:#152c23;border-color:#26503f;color:#8ee6c6}
 :root[data-theme="dark"] .updateModalStatus{background:#163126;color:#7de0bc}
+:root[data-theme="dark"] .danger,:root[data-theme="dark"] #ok.danger{background:#b43f38;color:#ffffff}
+:root[data-theme="dark"] .danger:hover,:root[data-theme="dark"] #ok.danger:hover{background:#c94b43;color:#ffffff}
 :root[data-theme="dark"] .updateModalStatus.isError{background:#341918;color:#f39c96}

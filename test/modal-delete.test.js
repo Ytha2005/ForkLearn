@@ -1,0 +1,35 @@
+'use strict'
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const fs=require('node:fs')
+const {join}=require('node:path')
+
+test('delete-material modal self-heals footer/#ok, cleans up state, and preserves danger hover styles',()=>{
+  const root=join(__dirname,'..')
+  const appSrc=fs.readFileSync(join(root,'web','app.js'),'utf8')
+  assert.match(appSrc,/function ensureDialogFooter\(\)/)
+  assert.match(appSrc,/function restoreFooterVisible\(/)
+  assert.match(appSrc,/removeAttribute\('hidden'\)/)
+  assert.match(appSrc,/okBtn\.type='submit'/)
+  assert.match(appSrc,/okBtn\.onclick=null/)
+  assert.match(appSrc,/else if\(danger&&cancelBtn\) cancelBtn\.focus\(\)/)
+
+  const studySrc=fs.readFileSync(join(root,'web','study.js'),'utf8')
+  const manageIdx=studySrc.indexOf('function manage(r,d){')
+  assert.ok(manageIdx>=0)
+  const manageBlock=studySrc.slice(manageIdx,manageIdx+900)
+  assert.match(manageBlock,/evictDocPdfProxy\(r,d\)/)
+  assert.match(manageBlock,/ui\(r\)\.viewDoc=null/)
+  assert.match(manageBlock,/save\(\);refresh\(r\);render\(\)/)
+  assert.match(manageBlock,/notice\('已移除资料「'/)
+
+  const importIdx=studySrc.indexOf('function importMaterialModal(')
+  assert.ok(importIdx>=0)
+  const importBlock=studySrc.slice(importIdx,importIdx+650)
+  assert.doesNotMatch(importBlock,/const picker=filePicker\|\|/,'importMaterialModal must not reuse external filePicker without closing dialog')
+  assert.match(importBlock,/p\.onchange=\(\)=>\{dialog\.close\(\);addFiles\(r,\[\.\.\.p\.files\]\)\}/)
+
+  const cssSrc=fs.readFileSync(join(root,'web','style.css'),'utf8')
+  assert.match(cssSrc,/\.danger:hover,#ok\.danger:hover\{background:#8c2f29;color:white\}/)
+  assert.match(cssSrc,/:root\[data-theme="dark"\] \.danger:hover,:root\[data-theme="dark"\] #ok\.danger:hover/)
+})

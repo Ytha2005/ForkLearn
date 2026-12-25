@@ -58,6 +58,22 @@ jobs:
       - run: ${{ matrix.cmd }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Verify macOS DMG code signature
+        if: matrix.os == 'macos-latest'
+        run: |
+          set -euo pipefail
+          dmg="$(ls dist/ForkLearn-*-mac-arm64.dmg | head -n 1)"
+          test -n "$dmg"
+          mnt="/tmp/fl-dmg-verify"
+          rm -rf "$mnt" && mkdir -p "$mnt"
+          cleanup() { hdiutil detach "$mnt" >/dev/null 2>&1 || true; rmdir "$mnt" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null
+          codesign --verify --deep --strict --verbose=2 "$mnt/ForkLearn.app"
+          info="$(codesign -dvvv "$mnt/ForkLearn.app" 2>&1)"
+          echo "$info"
+          grep -q "Identifier=local.forklearn.desktop" <<< "$info"
+          grep -q "Sealed Resources version=2" <<< "$info"
       - uses: actions/upload-artifact@v4
         with:
           name: forklearn-${{ matrix.os }}
