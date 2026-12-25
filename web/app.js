@@ -5964,7 +5964,7 @@ function buildDeepSeekGuideView({onBack=null,backLabel='← 返回粘贴 Key'}={
     ['打开 DeepSeek 开放平台','点击下方按钮打开官网，用手机号或微信登录。'],
     ['充值少量余额','在页面左侧点「充值」，微信 / 支付宝先充 5–10 元即可。'],
     ['创建并复制 API Key','点左侧「API keys」→「创建 API key」，随便命名（如 ForkLearn），创建后立刻点复制（sk- 开头）。'],
-    ['粘贴回 ForkLearn','回到绑定页粘贴刚才复制的密钥，点「继续」即自动完成配置。']
+    ['粘贴回 ForkLearn','欢迎页直接粘贴密钥点「继续」；若在「设置 → API Key」绑定，请先在 Base URL 处点选「DeepSeek」，再粘贴密钥并保存。']
   ]
   items.forEach(([title,desc],idx)=>{
     const li=el('li','dsGuideStep')
