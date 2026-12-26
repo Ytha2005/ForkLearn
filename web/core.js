@@ -566,9 +566,127 @@ const ForkLearn = (() => {
     return hits.sort((a,b)=>b.score-a.score).slice(0,limit)
   }
 
+  function formatPageRanges(nums, prefix='', suffix='') {
+    const sorted=[...new Set(nums.filter(n=>Number.isInteger(n)&&n>0))].sort((a,b)=>a-b)
+    if(!sorted.length) return ''
+    const parts=[]
+    let start=sorted[0], end=sorted[0]
+    for(let i=1;i<=sorted.length;i++) {
+      const cur=sorted[i]
+      if(cur===end+1) {end=cur;continue}
+      parts.push(start===end?prefix+start+suffix:(prefix==='P'?'P'+start+'–P'+end:prefix+start+'–'+end+suffix))
+      start=end=cur
+    }
+    return parts.join('、')
+  }
+
+  function formatCompactRefs(refs, caption) {
+    if(!caption||!Array.isArray(refs)||!refs.length) return ''
+    const seen=new Set()
+    const order=[]
+    const groups=new Map()
+    for(const r of refs) {
+      const label=String(caption(r)||'').trim()
+      if(!label||seen.has(label)) continue
+      seen.add(label)
+      const mZh=label.match(/^(.+?)\s*·\s*第\s*(\d+)\s*页$/)
+      if(mZh) {
+        const key='zh\0'+mZh[1].trim()
+        if(!groups.has(key)) {groups.set(key,{kind:'zh',doc:mZh[1].trim(),pages:[]});order.push({type:'group',key})}
+        groups.get(key).pages.push(Number(mZh[2]))
+        continue
+      }
+      const mP=label.match(/^(.+?)\s*·\s*P(\d+)$/)
+      if(mP) {
+        const key='p\0'+mP[1].trim()
+        if(!groups.has(key)) {groups.set(key,{kind:'p',doc:mP[1].trim(),pages:[]});order.push({type:'group',key})}
+        groups.get(key).pages.push(Number(mP[2]))
+        continue
+      }
+      order.push({type:'raw',label})
+    }
+    const items=order.map(entry=>{
+      if(entry.type==='raw') return entry.label
+      const g=groups.get(entry.key)
+      if(g.kind==='zh') return g.doc+' · 第 '+formatPageRanges(g.pages)+' 页'
+      return g.doc+' · '+formatPageRanges(g.pages,'P')
+    }).filter(Boolean)
+    return items.length?'\n\n- 出处：'+items.join('；'):''
+  }
+
+  function cleanExportMarkdown(raw, {refs=[], caption=null}={}) {
+    if(typeof raw!=='string'||!raw) return ''
+    const lines=raw.split('\n')
+    const out=[]
+    let buf=[], fenceChar='', fenceLen=0
+    const flushPlain=()=>{
+      if(!buf.length) return
+      let chunk=buf.join('\n')
+      buf=[]
+      chunk=chunk.replace(/<<<FIGCACHE[\s\S]*?FIGCACHE>>>/gi,'')
+      chunk=chunk.replace(/!\[([^\]]*)\]\(#ref-(\d+)\)/g,(_m,alt,numStr)=>{
+        const idx=Number(numStr)-1
+        const ref=idx>=0&&idx<refs.length?refs[idx]:null
+        const src=ref&&caption?String(caption(ref)||'').trim():''
+        const title=String(alt||'').trim()||'参考图'
+        return '\n\n> *图示：'+title+(src?'（'+src+'）':'')+'*\n\n'
+      })
+      chunk=chunk.replace(/\[([^\]]+)\]\(#ref-\d+\)/g,'$1')
+      chunk=chunk.replace(/\{\{\s*refimg\s*:\s*(\d+)\s*(?:\|\s*([^}]+?))?\s*\}\}/gi,(_m,numStr,cap)=>{
+        const label=String(cap||'').trim()
+        return '*[配图：'+(label||'第 '+numStr+' 页')+']*'
+      })
+      out.push(chunk)
+    }
+    for(const line of lines) {
+      const m=line.match(/^\s*(`{3,}|~{3,})/)
+      if(!fenceChar) {
+        if(m) {
+          flushPlain()
+          fenceChar=m[1][0]; fenceLen=m[1].length
+          out.push(line)
+        } else {
+          buf.push(line)
+        }
+      } else {
+        out.push(line)
+        const closeRe=new RegExp('^\\s*'+fenceChar+'{'+fenceLen+',}\\s*$')
+        if(closeRe.test(line)) {fenceChar='';fenceLen=0}
+      }
+    }
+    flushPlain()
+    return out.join('\n').replace(/\n{3,}/g,'\n\n').trim()
+  }
+
+  function activeLectureSetForNode(root, n) {
+    const active=new Set(), superseded=new Set()
+    if(!n?.chapter||!root?.study) return {active,superseded}
+    const msgs=n.messages||[]
+    const isTeach=m=>m&&m.role==='assistant'&&['teach','teachPart','teachPage'].includes(m.task)&&m.text
+    const lastIdx=msgs.findLastIndex(isTeach)
+    if(lastIdx<0) return {active,superseded}
+    const last=msgs[lastIdx]
+    const parts=[last]
+    if(last.task==='teachPart') {
+      const secStart=root.study.sections?.find(x=>x.id===n.chapter)?.start??0
+      if((last.refs?.[0]?.i??0)>secStart) {
+        for(let k=lastIdx-1;k>=0;k--) {
+          const m=msgs[k]
+          if(!isTeach(m)) continue
+          if(m.task!=='teachPart') break
+          parts.unshift(m)
+          if((m.refs?.[0]?.i??0)<=secStart) break
+        }
+      }
+    }
+    for(const m of parts) active.add(m)
+    for(const m of msgs) if(isTeach(m)&&!active.has(m)) superseded.add(m)
+    return {active,superseded}
+  }
+
   // Export a focused learning path, structured digest, unresolved review checklist, branch subtree,
   // or full dialogue tree as structured Markdown (zero DOM dependencies, testable offline).
-  function exportTreeMarkdown(nodes, root, {mode='all', targetId=null, turnIndex=null, caption=null}={}) {
+  function exportTreeMarkdown(nodes, root, {mode='all', targetId=null, turnIndex=null, caption=null, maxAnswerChars=Infinity, cleanForReader=true}={}) {
     if(!root) return ''
     const byParent=new Map()
     for(const n of nodes) {
@@ -582,20 +700,58 @@ const ForkLearn = (() => {
       return (byParent.get(n.id)||[]).slice().sort((a,b)=>(idx.get(a.anchor?.mid)??1e9)-(idx.get(b.anchor?.mid)??1e9)||(a.anchor?.start||0)-(b.anchor?.start||0))
     }
     const turnsOf=n=>turns(n)
-    const fmtRefs=refs=>caption&&refs.length?'\n- 出处：'+[...new Set(refs.map(r=>caption(r)).filter(Boolean))].join('；'):''
+    const maybeCut=s=>Number.isFinite(maxAnswerChars)?cut(s,maxAnswerChars):s
+    const fmtRefs=refs=>formatCompactRefs(refs,caption)
+    const fmtBody=(raw,refs=[])=>{
+      const base=maybeCut(String(raw||'').trim())
+      return cleanForReader?cleanExportMarkdown(base,{refs,caption}):base
+    }
     const fmtNode=(n,depth,maxTurn=Infinity)=>{
       const hashes='#'.repeat(Math.min(6,Math.max(2,depth+2)))
       const tags=[n.done?'已学会':(n.parent?'待学习':'主线'),...(n.label?[n.label]:[])].join(' · ')
       const lines=[hashes+' '+n.title+'（'+tags+'）']
       if(n.anchor?.quote) lines.push('> 引文：「'+cut(n.anchor.quote.replace(/\s+/g,' '),220)+'」')
       if(n.takeaway?.trim()) lines.push('> **结论**：'+n.takeaway.trim().replace(/\n+/g,'\n> '))
+      const {active:activeTeach,superseded:oldTeach}=activeLectureSetForNode(root,n)
       const ts=turnsOf(n).slice(0,Number.isInteger(maxTurn)?maxTurn+1:Infinity)
       for(const t of ts) {
+        const allAsst=t.msgs.filter(m=>m.role==='assistant'&&m.text)
+        const asstMsgs=allAsst.filter(m=>!oldTeach.has(m))
+        const onlySuperseded=allAsst.length>0&&asstMsgs.length===0
+        if(onlySuperseded) continue
+        const isLectureTurn=asstMsgs.length>0&&asstMsgs.every(m=>activeTeach.has(m))
         const star=t.pinned?'★ ':''
-        if(t.q) lines.push('- '+star+'**问**：'+t.q.text.trim().replace(/\n+/g,'\n  '))
-        if(t.a) lines.push('- '+(t.a.pinned?'★ ':'')+'**答**：'+cut(t.a.text.trim(),1200).replace(/\n+/g,'\n  ')+fmtRefs(t.refs))
+        if(isLectureTurn) {
+          for(const am of asstMsgs) {
+            const body=fmtBody(am.text,am.refs?.length?am.refs:t.refs)
+            if(body) lines.push('',(am.pinned?'★ ':'')+body)
+            const refLine=fmtRefs(am.refs?.length?am.refs:t.refs)
+            if(refLine) lines.push(refLine.replace(/^\n+/,''))
+          }
+          continue
+        }
+        if(t.q?.text?.trim()) {
+          const qText=cleanForReader?cleanExportMarkdown(t.q.text.trim(),{refs:t.refs,caption}):t.q.text.trim()
+          if(qText.includes('\n')||qText.length>200) lines.push('',star+'**问**：','',qText)
+          else lines.push('- '+star+'**问**：'+qText)
+        }
+        for(const am of asstMsgs) {
+          const refs=am.refs?.length?am.refs:t.refs
+          const body=fmtBody(am.text,refs)
+          const refLine=fmtRefs(refs)
+          if(body.includes('\n')||body.length>200) {
+            lines.push('',(am.pinned?'★ ':'')+'**答**：','',body)
+            if(refLine) lines.push(refLine.replace(/^\n+/,''))
+          } else {
+            lines.push('- '+(am.pinned?'★ ':'')+'**答**：'+body+(refLine?refLine.replace(/^\n+/,'\n'):''))
+          }
+        }
+        if(!asstMsgs.length&&t.refs?.length) {
+          const refLine=fmtRefs(t.refs)
+          if(refLine) lines.push(refLine.replace(/^\n+/,''))
+        }
       }
-      return lines.join('\n')
+      return lines.join('\n').replace(/\n{3,}/g,'\n\n')
     }
 
     if(mode==='digest') {
@@ -612,7 +768,7 @@ const ForkLearn = (() => {
       if(sum.pins.length) {
         out.push('## 收藏要点（'+sum.pins.length+'）','')
         for(const p of sum.pins) {
-          out.push('### ★ '+p.path+'（第 '+(p.turnIndex+1)+' 轮 · '+(p.role==='user'?'提问':'回答')+'）','',cut(p.text.trim(),1000),'')
+          out.push('### ★ '+p.path+'（第 '+(p.turnIndex+1)+' 轮 · '+(p.role==='user'?'提问':'回答')+'）','',fmtBody(p.text),'')
         }
       }
       if(sum.todoList.length) {
@@ -623,7 +779,7 @@ const ForkLearn = (() => {
         out.push('')
       }
       out.push('## 主线脉络','',fmtNode(root,1),'')
-      return out.join('\n').trim()+'\n'
+      return out.join('\n').replace(/\n{3,}/g,'\n\n').trim()+'\n'
     }
 
     if(mode==='path') {
@@ -640,7 +796,7 @@ const ForkLearn = (() => {
         } else if(Number.isInteger(turnIndex)) upto=turnIndex
         out.push(fmtNode(n,i,upto),'')
       })
-      return out.join('\n').trim()+'\n'
+      return out.join('\n').replace(/\n{3,}/g,'\n\n').trim()+'\n'
     }
 
     if(mode==='review') {
@@ -651,7 +807,7 @@ const ForkLearn = (() => {
         const crumb=path(nodes,n).map(x=>cut(x.title,18)).join(' › ')
         out.push('**路径**：'+crumb,fmtNode(n,1),'')
       }
-      return out.join('\n').trim()+'\n'
+      return out.join('\n').replace(/\n{3,}/g,'\n\n').trim()+'\n'
     }
 
     const startNode=mode==='branch'?(nodes.find(n=>n.id===targetId)||root):root
@@ -662,7 +818,7 @@ const ForkLearn = (() => {
       for(const kid of orderKids(n)) walk(kid,depth+1)
     }
     walk(startNode,0)
-    return out.join('\n').trim()+'\n'
+    return out.join('\n').replace(/\n{3,}/g,'\n\n').trim()+'\n'
   }
 
   // Count non-archived descendant follow-up branches under a node (excluding the node itself).

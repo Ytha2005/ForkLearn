@@ -351,3 +351,87 @@ test('searchTree 摘要切片在含 Unicode 大小写伸缩字符时仍精确对
   assert.ok(hits[0].snippet.includes('冲突消解策略'))
   assert.equal(hits[0].mid,chapter.messages[1].id)
 })
+
+test('exportTreeMarkdown: 解除长篇截断、合并连续页码出处、清洗内部死链并保留多段精讲（过滤旧版重讲）',()=>{
+  const vm=require('node:vm')
+  const fs=require('node:fs')
+  const path=require('node:path')
+
+  const root=F.root('概率论与数理统计','学习主题',[])
+  root.study={docs:[{id:'d1',name:'第2章 随机变量的分布与数字特征.ppt'}],sections:[{id:'sec-2',doc:'d1',start:0,end:65}],notes:[],quizzes:[]}
+
+  const oldTeach=Object.assign(F.message('assistant','旧版被覆盖的精讲内容不应出现在导出里'),{task:'teach',refs:[{doc:'d1',i:0}]})
+  const part1Body='## 第一部分：离散型分布\n\n对照[产品抽检](#ref-65)直接套用 0-1 分布。\n\n![均匀分布示意图](#ref-2)\n\n{{refimg: 3 | 分布律表}}\n\n<<<FIGCACHE\npage=1 desc="temp"\nFIGCACHE>>>\n\n```md\n[代码块里的链接](#ref-1) 不应被修改\n```\n\n'+'这是用于验证零截断的长段落内容，需要完整保留到文档末尾。'.repeat(180)
+  const part2Body='\n\n## 第66页：n个点上的均匀分布\n\n$$\nEX = \\frac{1}{n}\\sum_{i=1}^{n} x_i\n$$\n\n完整结尾标记_END_OF_LECTURE'
+  const refs66=Array.from({length:66},(_,i)=>({doc:'d1',i}))
+  const teachPart1=Object.assign(F.message('assistant',part1Body),{task:'teachPart',refs:refs66.slice(0,33)})
+  const teachPart2=Object.assign(F.message('assistant',part2Body.trim()),{task:'teachPart',refs:refs66.slice(33)})
+  const followQ=F.message('user','为什么均值等于 1/n 求和？')
+  const followA=Object.assign(F.message('assistant','因为每个点等概率出现，概率权重都是 1/n。\n\n$$\nE[X] = \\sum_{i=1}^n x_i \\cdot \\frac{1}{n}\n$$'),{pinned:true,refs:refs66})
+
+  const chapter={
+    ...F.root('第2章 随机变量的分布与数字特征','学习主题',[
+      F.message('user','讲解本节 · 理解'),oldTeach,
+      F.message('user','讲解本节 · 第 1 段'),teachPart1,
+      F.message('user','继续讲解 · 第 2 段'),teachPart2,
+      followQ,followA
+    ]),
+    parent:root.id,
+    chapter:'sec-2'
+  }
+  const nodes=[root,chapter]
+  const cap=ref=>ref.doc==='d1'?'第2章 随机变量的分布与数字特征.ppt · 第 '+(ref.i+1)+' 页'
+    :ref.doc==='d2'?'补充讲义.pdf · P'+(ref.i+1)
+    :ref.doc==='v1'?'录播.srt · 01:23'
+    :ref.doc+':p.'+(ref.i+1)
+
+  // 1. Default full export: zero truncation, merged ranges, cleaned dead links, code block untouched, multi-part preserved, superseded skipped
+  const branchMd=F.exportTreeMarkdown(nodes,root,{mode:'branch',targetId:chapter.id,caption:cap})
+  assert.ok(branchMd.length>5000,'should export full >5000 chars without truncation')
+  assert.ok(branchMd.includes('完整结尾标记_END_OF_LECTURE'))
+  assert.ok(branchMd.includes('$$\nEX = \\frac{1}{n}\\sum_{i=1}^{n} x_i\n$$'))
+  assert.ok(!branchMd.includes('旧版被覆盖的精讲内容不应出现在导出里'))
+  assert.ok(!branchMd.includes('讲解本节 · 第 1 段'))
+  assert.ok(branchMd.includes('第一部分：离散型分布'))
+  assert.ok(branchMd.includes('第66页：n个点上的均匀分布'))
+  assert.ok(branchMd.includes('对照产品抽检直接套用'))
+  assert.ok(!branchMd.includes('[产品抽检](#ref-65)'))
+  assert.ok(branchMd.includes('> *图示：均匀分布示意图（第2章 随机变量的分布与数字特征.ppt · 第 2 页）*'))
+  assert.ok(branchMd.includes('*[配图：分布律表]*'))
+  assert.ok(!branchMd.includes('FIGCACHE'))
+  assert.ok(branchMd.includes('[代码块里的链接](#ref-1) 不应被修改'))
+  assert.ok(branchMd.includes('第2章 随机变量的分布与数字特征.ppt · 第 1–66 页'))
+  assert.equal(branchMd.includes('第 43 页'),false,'should compact consecutive pages instead of repeating each page')
+  assert.ok(branchMd.includes('**答**：\n\n因为每个点等概率出现'))
+
+  // 2. Digest pinned message is also NOT truncated by default
+  const digestMd=F.exportTreeMarkdown(nodes,root,{mode:'digest',caption:cap})
+  assert.ok(digestMd.includes('## 收藏要点（1）'))
+  assert.ok(digestMd.includes('E[X] = \\sum_{i=1}^n'))
+
+  // 3. Explicit maxAnswerChars still truncates (used by summarizeTree AI prompt)
+  const limitedMd=F.exportTreeMarkdown(nodes,root,{mode:'branch',targetId:chapter.id,caption:cap,maxAnswerChars:1200})
+  assert.ok(!limitedMd.includes('完整结尾标记_END_OF_LECTURE')||limitedMd.length<branchMd.length)
+  assert.ok(limitedMd.length<branchMd.length-2000)
+
+  // 4. Mixed jumping ranges, P-style pages, and non-page refs compact accurately
+  const mixNode={
+    ...F.root('混合引用','学习主题',[
+      Object.assign(F.message('assistant','ok'),{refs:[
+        {doc:'d1',i:0},{doc:'d1',i:1},{doc:'d1',i:2},{doc:'d1',i:4},{doc:'d1',i:7},{doc:'d1',i:8},{doc:'d1',i:9},
+        {doc:'d2',i:0},{doc:'d2',i:1},{doc:'d2',i:2},{doc:'d2',i:3},{doc:'d2',i:6},
+        {doc:'v1',i:0},
+        {doc:'other',i:2}
+      ]})
+    ])
+  }
+  const mixMd=F.exportTreeMarkdown([mixNode],mixNode,{mode:'all',caption:cap})
+  assert.ok(mixMd.includes('第2章 随机变量的分布与数字特征.ppt · 第 1–3、5、8–10 页'))
+  assert.ok(mixMd.includes('补充讲义.pdf · P1–P4、P7'))
+  assert.ok(mixMd.includes('录播.srt · 01:23'))
+  assert.ok(mixMd.includes('other:p.3'))
+
+  // 5. Syntax verification for core.js and app.js
+  new vm.Script(fs.readFileSync(path.join(__dirname,'..','web','core.js'),'utf8'),{filename:'web/core.js'})
+  new vm.Script(fs.readFileSync(path.join(__dirname,'..','web','app.js'),'utf8'),{filename:'web/app.js'})
+})

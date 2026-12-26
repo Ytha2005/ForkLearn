@@ -5017,7 +5017,10 @@ function exportMenu(anchor) {
   if(!r) return
   const todoCount=nodes.filter(t=>chain(t)[0]===r&&!t.archived&&t.parent&&!t.done).length
   const items=[
-    ...(r.study?[option('导出完整课程包（.forklearn）','含大纲、精讲、题库、笔记与全部原始课件，一键发给同学或换电脑恢复',false,()=>{closePopover();exportCourseArchive(r)})]:[]),
+    ...(r.study?[
+      option('导出完整课程包（.forklearn）','含大纲、精讲、题库、笔记与全部原始课件，一键发给同学或换电脑恢复',false,()=>{closePopover();exportCourseArchive(r)}),
+      option('导出当前章节 / 课程 Markdown','完整导出精讲原文、公式与追问，不截断字数，适合平板或阅读器离线查看',false,()=>{closePopover();exportMapModal(r,active()?.chapter?'branch':'all',active()?.id)})
+    ]:[]),
     option('导出结构化 Markdown 纪要','含会话背景、核心结论、收藏要点与待探索清单',false,()=>{closePopover();exportMapModal(r,'digest',active()?.id)}),
     option('导出对话树 / 路径 Markdown','按树结构、当前路径或待复习分支导出 .md',false,()=>{closePopover();exportMapModal(r,todoCount?'review':'all',active()?.id)}),
     option('导出轻量 JSON 备份','仅含文本与学习记录，不含原始 PDF/PPT 文件',false,()=>{closePopover();exportTree()}),
@@ -5242,28 +5245,47 @@ function openMap(filter='all') {
 }
 function exportMapModal(root, initialMode='review', targetId=null, turnIndex=null) {
   const mode=el('select')
-  const opts=[['digest','结构化对话纪要（背景/结论/收藏/待办）'],['review','全部待学习与标签（盲区清单）'],['path','当前选中路径（根 → 此轮）'],['branch','当前分支子树'],['all','整棵对话树']]
+  const opts=root.study?[
+    ['branch','当前章节精讲与追问（完整原文）'],
+    ['all','整门课全部精讲与追问（完整原文）'],
+    ['digest','结构化对话纪要（背景/结论/收藏/待办）'],
+    ['review','全部待学习与标签（盲区清单）'],
+    ['path','当前选中路径（根 → 此轮）']
+  ]:[
+    ['digest','结构化对话纪要（背景/结论/收藏/待办）'],
+    ['review','全部待学习与标签（盲区清单）'],
+    ['path','当前选中路径（根 → 此轮）'],
+    ['branch','当前分支子树'],
+    ['all','整棵对话树']
+  ]
   for(const [k,v] of opts) mode.append(new Option(v,k))
   mode.value=initialMode
   const ta=el('textarea')
   ta.rows=14; ta.style.width='100%'; ta.style.fontFamily='ui-monospace,monospace'; ta.style.fontSize='12px'
+  const hint=el('p','small','')
   const captionFn=root.study?(ref=>Study.captionOf(root,ref)):null
-  const refreshText=()=>{ta.value=F.exportTreeMarkdown(nodes,root,{mode:mode.value,targetId,turnIndex,caption:captionFn})}
+  const updateHint=()=>{hint.textContent='纯本地即时生成完整 Markdown（共 '+ta.value.length.toLocaleString('en-US')+' 字），不截断原文，不调用模型。可修改后复制或下载保存。'}
+  const refreshText=()=>{ta.value=F.exportTreeMarkdown(nodes,root,{mode:mode.value,targetId,turnIndex,caption:captionFn});updateHint()}
   mode.onchange=refreshText
+  ta.oninput=updateHint
   refreshText()
   const dl=button('download','下载 .md',()=>{
     const a=el('a'),blob=new Blob([ta.value],{type:'text/markdown;charset=utf-8'})
-    a.download=root.title+'-'+(mode.value==='digest'?'结构化纪要':mode.value==='review'?'盲区清单':mode.value==='path'?'学习路径':mode.value==='branch'?'分支总结':'对话树')+'.md'
+    const targetNode=targetId?nodes.find(n=>n.id===targetId):null
+    const safe=s=>String(s||'').replace(/[\\/:*?"<>|]/g,'_').trim()
+    a.download=mode.value==='branch'&&targetNode&&targetNode!==root
+      ?safe(root.title)+'-'+safe(F.cut(targetNode.title,32))+'.md'
+      :safe(root.title)+'-'+(mode.value==='digest'?'结构化纪要':mode.value==='review'?'盲区清单':mode.value==='path'?'学习路径':mode.value==='branch'?'分支总结':'对话树')+'.md'
     a.href=URL.createObjectURL(blob);a.click()
     setTimeout(()=>URL.revokeObjectURL(a.href),10000)
   },'border')
   const row=el('div','studyRow')
   row.append(mode,dl)
-  modal('导出对话树 Markdown',[row,ta,el('p','small','纯本地即时生成 Markdown，不调用模型。可修改后复制或下载保存。')],'复制 Markdown',()=>{copy(ta.value)})
+  modal('导出对话树 Markdown',[row,ta,hint],'复制 Markdown',()=>{copy(ta.value)})
 }
 function summarizeTree(root, mode, targetNode) {
   const captionFn=root.study?(ref=>Study.captionOf(root,ref)):null
-  const md=F.exportTreeMarkdown(nodes,root,{mode,targetId:targetNode?.id||root.id,caption:captionFn})
+  const md=F.exportTreeMarkdown(nodes,root,{mode,targetId:targetNode?.id||root.id,caption:captionFn,maxAnswerChars:1200})
   if(!md.trim()) return notice('当前范围内没有可总结的问答')
   const lead=mode==='review'
     ?'下面是我在这棵学习树中尚未标记「已学会」的待复习追问与重点分支，请帮我提炼成一份考前冲刺盲区总结（1. 核心混淆点与正确结论；2. 易错对比清单；3. 建议优先复习的先后顺序，不调用工具）：\n\n'
