@@ -1,25 +1,25 @@
 {
   "version": "1.0.11",
-  "releaseDate": "2026-12-25",
+  "releaseDate": "2026-12-26",
   "githubRepo": "Ytha2005/ForkLearn",
   "files": {
     "macArm64": {
       "label": "macOS 版",
       "arch": "Apple Silicon · .dmg",
       "file": "ForkLearn-1.0.11-mac-arm64.dmg",
-      "size": "约 197 MB"
+      "size": "约 182 MB"
     },
     "macX64": {
       "label": "macOS (Intel)",
       "arch": "Intel 芯片 · .dmg",
       "file": "ForkLearn-1.0.11-mac-x64.dmg",
-      "size": "约 205 MB"
+      "size": "约 194 MB"
     },
     "winSetup": {
       "label": "Windows 版",
       "arch": "Windows 10/11 x64 · .exe",
       "file": "ForkLearn-1.0.11-win-x64-setup.exe",
-      "size": "约 188 MB"
+      "size": "约 187 MB"
     }
   },
   "speedTest": {

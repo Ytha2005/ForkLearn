@@ -321,9 +321,9 @@
   const FALLBACK_DL = {
     version: '1.0.11',
     files: {
-      macArm64: { arch: 'Apple Silicon · .dmg', file: 'ForkLearn-1.0.11-mac-arm64.dmg', size: '约 197 MB' },
-      macX64: { arch: 'Intel 芯片 · .dmg', file: 'ForkLearn-1.0.11-mac-x64.dmg', size: '约 205 MB' },
-      winSetup: { arch: 'Windows 10/11 x64 · .exe', file: 'ForkLearn-1.0.11-win-x64-setup.exe', size: '约 188 MB' }
+      macArm64: { arch: 'Apple Silicon · .dmg', file: 'ForkLearn-1.0.11-mac-arm64.dmg', size: '约 182 MB' },
+      macX64: { arch: 'Intel 芯片 · .dmg', file: 'ForkLearn-1.0.11-mac-x64.dmg', size: '约 194 MB' },
+      winSetup: { arch: 'Windows 10/11 x64 · .exe', file: 'ForkLearn-1.0.11-win-x64-setup.exe', size: '约 187 MB' }
     },
     speedTest: {
       githubProbeUrl: 'https://github.com/favicon.ico',
