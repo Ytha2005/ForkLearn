@@ -311,16 +311,37 @@ function linkOrCopyAuthFile(src,dst,srcBuf) {
   writeFileAtomic(dst,srcBuf,0o600)
   return 'copy'
 }
-function isolatedCodexHome(home,sourceCodexHome=null) {
+function clearIsolatedCodexModelCache(home=dataDir) {
+  try {
+    fs.rmSync(join(home,'codex-isolated','models_cache.json'),{force:true})
+    return true
+  } catch {return false}
+}
+function isolatedCodexHome(home,sourceCodexHome=null,opts={}) {
   const iso=join(home,'codex-isolated')
   try {
     fs.mkdirSync(iso,{recursive:true,mode:0o700})
+    const modelCacheFile=join(iso,'models_cache.json')
+    if(opts?.clearModelCache===true) {
+      try {fs.rmSync(modelCacheFile,{force:true})} catch {}
+    }
     const srcDir=sourceCodexHome||process.env.CODEX_HOME||join(homedir(),'.codex')
     const srcAuth=join(srcDir,'auth.json')
     const dstAuth=join(iso,'auth.json')
     const srcMark=join(iso,'.auth-src.sha256')
     if(fs.existsSync(srcAuth)) {
-      if(!isSameLinkedFile(srcAuth,dstAuth)) {
+      if(isSameLinkedFile(srcAuth,dstAuth)) {
+        try {
+          const srcBuf=fs.readFileSync(srcAuth)
+          const srcHash=createHash('sha256').update(srcBuf).digest('hex')
+          let prevSrcHash=''
+          try { prevSrcHash=fs.readFileSync(srcMark,'utf8').trim() } catch {}
+          if(prevSrcHash&&prevSrcHash!==srcHash) {
+            try {fs.rmSync(modelCacheFile,{force:true})} catch {}
+          }
+          if(prevSrcHash!==srcHash) writeFileAtomic(srcMark,srcHash,0o600)
+        } catch {}
+      } else {
         const srcBuf=fs.readFileSync(srcAuth)
         const srcHash=createHash('sha256').update(srcBuf).digest('hex')
         let shouldSync=true
@@ -348,6 +369,7 @@ function isolatedCodexHome(home,sourceCodexHome=null) {
           try {
             linkOrCopyAuthFile(srcAuth,dstAuth,srcBuf)
             writeFileAtomic(srcMark,srcHash,0o600)
+            try {fs.rmSync(modelCacheFile,{force:true})} catch {}
           } catch {}
         }
       }
@@ -840,18 +862,38 @@ async function check(engine) {
     p.on('close',code=>resolve(code===0?'ready':code===1?'login':'unknown'))
   })
 }
-const signingIn=new Set()
-function login(engine) {
+const loginStates=new Map()
+function loginStatus(engine) {
+  const s=loginStates.get(engine)
+  if(!s) return null
+  return {id:s.id,active:s.active,ok:s.ok,startedAt:s.startedAt,endedAt:s.endedAt}
+}
+function login(engine,opts={}) {
   if(engine==='dsh') throw Error('DeepSeek API Key 可直接在引导页或「API Key」填写，无需登录')
   const bin=binary(engine)
   if(!bin) throw Error('未检测到对应助手 CLI')
-  if(signingIn.has(engine)) return Promise.resolve({started:true,already:true,url:null})
+  const cur=loginStates.get(engine)
+  if(cur?.active) {
+    if(typeof opts?.onFinish==='function') cur.listeners.push(opts.onFinish)
+    return Promise.resolve({started:true,already:true,url:null,loginId:cur.id})
+  }
   const args=engine==='claude'?['auth','login']:['login']
+  const id=randomUUID()
+  const state={id,active:true,ok:null,startedAt:Date.now(),endedAt:null,listeners:[]}
+  if(typeof opts?.onFinish==='function') state.listeners.push(opts.onFinish)
+  loginStates.set(engine,state)
+  const finish=ok=>{
+    if(!state.active) return
+    state.active=false
+    state.ok=Boolean(ok)
+    state.endedAt=Date.now()
+    const cbs=state.listeners.splice(0)
+    for(const fn of cbs) {try {fn(state.ok)} catch {}}
+  }
   return resolveCliProxyEnv(env).then(runEnv=>new Promise((resolve,reject)=>{
     let settled=false, buf=''
-    const done=(url=null)=>{if(settled) return;settled=true;clearTimeout(sniffTimer);resolve({started:true,url})}
+    const done=(url=null)=>{if(settled) return;settled=true;clearTimeout(sniffTimer);resolve({started:true,url,loginId:id})}
     const p=spawnCmd(bin,args,{env:runEnv,stdio:['ignore','pipe','pipe'],timeout:300000})
-    signingIn.add(engine)
     const onChunk=d=>{
       buf=(buf+String(d)).slice(-4000)
       const hit=buf.match(/https:\/\/[^\s"'<>()]+/i)
@@ -862,14 +904,17 @@ function login(engine) {
     const sniffTimer=setTimeout(()=>done(null),1800)
     sniffTimer.unref?.()
     p.on('error',err=>{
-      signingIn.delete(engine)
+      finish(false)
       if(!settled){settled=true;clearTimeout(sniffTimer);reject(Error('无法启动登录流程：'+err.message))}
     })
-    p.on('close',()=>{
-      signingIn.delete(engine)
+    p.on('close',code=>{
+      finish(code===0)
       done(null)
     })
-  }))
+  }),err=>{
+    finish(false)
+    throw err
+  })
 }
 // Model choices per assistant. Antigravity encodes the thinking level in its model IDs.
 const levels=['low','medium','high','xhigh','max']
@@ -906,7 +951,7 @@ function dshModels(config) {
   const efforts=(effort?.options||[]).map(o=>o.value).filter(v=>/^(off|low|medium|high|xhigh|max)$/.test(v))
   return (model?.options||[]).flatMap(g=>(g.options||[g]).map(o=>({id:o.value,name:o.name,vendor:g.options?g.name:undefined,efforts})))
 }
-function listModels(engine,resolve=binary,run=launch,codexList=codex.models,acpOptions=acp.options,version=claudeVersion,extra={}) {
+function listModels(engine,resolve=binary,run=launch,codexList=codex.models,acpOptions=acp.options,version=claudeVersion,extra={},opts={}) {
   const bin=resolve(engine)
   if(!bin) return Promise.reject(Error('没有找到对应的本机助手'))
   if(engine==='claude') return (version(bin)).then(v=>claudeModels.map(({min,...m})=>
@@ -919,8 +964,19 @@ function listModels(engine,resolve=binary,run=launch,codexList=codex.models,acpO
         .then(r=>dshModels(r.configOptions||[]))
     }).finally(()=>fs.rmSync(cwd,{recursive:true,force:true}))
   }
-  if(engine==='codex') return resolveCliProxyEnv(env).then(runEnv=>codexList({bin,env:runEnv}))
+  if(engine==='codex') return resolveCliProxyEnv(env).then(async baseEnv=>{
+    if(opts?.refresh&&opts?.auth!=='key') {
+      const iso=isolatedCodexHome(opts.home||dataDir,opts.sourceCodexHome||null,{clearModelCache:true})
+      if(iso&&fs.existsSync(join(iso,'auth.json'))) {
+        try {
+          const list=await codexList({bin,env:{...baseEnv,CODEX_HOME:iso}})
+          if(Array.isArray(list)&&list.length>0) return list
+        } catch {}
+      }
+    }
+    return codexList({bin,env:baseEnv})
+  })
   if(engine==='agy') return resolveCliProxyEnv(env).then(runEnv=>run(bin,['models'],'',undefined,undefined,60000,extractProxyOverlay(env,runEnv))).then(agyModels)
   return Promise.reject(Error('未知助手'))
 }
-module.exports={setTrace,dataDir,binary,findVersionedClaude,detectDeepSeekHarness,detectLocalCLI,prepareDshKeyHome,formatDshModel,installAgentCLI,isolatedCodexHome,claudeWatcher,agyModels,dshModels,dshModes,listModels,agents,command,decode,describe,approvals,claudeTools,check,login,makeRunner,runCLI:makeRunner()}
+module.exports={setTrace,dataDir,binary,findVersionedClaude,detectDeepSeekHarness,detectLocalCLI,prepareDshKeyHome,formatDshModel,installAgentCLI,isolatedCodexHome,clearIsolatedCodexModelCache,claudeWatcher,agyModels,dshModels,dshModes,listModels,agents,command,decode,describe,approvals,claudeTools,check,login,loginStatus,makeRunner,runCLI:makeRunner()}

@@ -5,7 +5,7 @@ const {execFileSync}=require('node:child_process')
 const {readFileSync,writeFileSync,existsSync,mkdirSync,rmSync,lstatSync,realpathSync}=require('node:fs')
 const {join,resolve:resolvePath,sep}=require('node:path')
 const {randomUUID,createHash}=require('node:crypto')
-const {agents,binary,check,login,runCLI,listModels,detectDeepSeekHarness,detectLocalCLI,installAgentCLI,dataDir,setTrace}=require('./agents')
+const {agents,binary,check,login,loginStatus,clearIsolatedCodexModelCache,runCLI,listModels,detectDeepSeekHarness,detectLocalCLI,installAgentCLI,dataDir,setTrace}=require('./agents')
 const {detectOfficeEngine,convertOfficeBufferToPdf,installOfficeEngine,OFFICE_EXTS}=require('./office-convert')
 const {providers,keychain}=require('./providers')
 const {credentials}=require('./credentials')
@@ -84,7 +84,7 @@ function sanitizeTraceErr(raw) {
     .slice(0,140)
 }
 
-function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{approvalTimeout=300000,batchCooldownMs=2000,fgGraceMs=180,fgWarmHoldMs=null,trace=()=>{},creds=credentials(null,proxyFetch),workspaces=join(dataDir,'workspaces'),backupDir=dataDir,system=readSystemStats,models=(e,extra)=>listModels(e,undefined,undefined,undefined,undefined,undefined,extra),directLlm=(run===runCLI?runDirectLLM:null),directFetch=proxyFetch,builtinOfficeRenderer=null,appVersion=APP_VERSION,shellVersion=SHELL_VERSION,baseRoot=BASE_ROOT,updatesDir=process.env.FORKLEARN_UPDATES_DIR||'',updateManifestUrls=null,allowLocalUpdateHttp=null,autoUpdateCheck=null,onRestartForUpdate=null,allowLocalZyxfHttp=false}={}) {
+function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{approvalTimeout=300000,batchCooldownMs=2000,fgGraceMs=180,fgWarmHoldMs=null,trace=()=>{},creds=credentials(null,proxyFetch),workspaces=join(dataDir,'workspaces'),backupDir=dataDir,system=readSystemStats,models=(e,extra,opts)=>listModels(e,undefined,undefined,undefined,undefined,undefined,extra,opts),check:checkAgent=check,login:loginAgent=login,loginStatus:getLoginStatus=loginStatus,directLlm=(run===runCLI?runDirectLLM:null),directFetch=proxyFetch,builtinOfficeRenderer=null,appVersion=APP_VERSION,shellVersion=SHELL_VERSION,baseRoot=BASE_ROOT,updatesDir=process.env.FORKLEARN_UPDATES_DIR||'',updateManifestUrls=null,allowLocalUpdateHttp=null,autoUpdateCheck=null,onRestartForUpdate=null,allowLocalZyxfHttp=false}={}) {
   if(process.platform==='darwin') {
     try {
       mkdirSync(workspaces,{recursive:true})
@@ -97,6 +97,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
     } catch {}
   }
   const busy=new Set(), modelCache=new Map(), mediaCache=new Map()
+  const clearModelCacheFor=eng=>{modelCache.delete(eng+'@account');modelCache.delete(eng+'@key')}
   const scheduler=createScheduler({system,computeConcurrencyCaps,batchCooldownMs,fgGraceMs,fgWarmHoldMs})
   const directHistory=new Map(), officeRenderJobs=new Map()
   const approvals=new Map(), allowed=new Map()
@@ -698,7 +699,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
         const {target}=JSON.parse(raw||'{}')
         const out=await installAgentCLI(target)
         modelCache.clear()
-        const st=await check(target).catch(()=>'login')
+        const st=await checkAgent(target).catch(()=>'login')
         return json(200,{...out,status:st,installed:{claude:!!binary('claude'),codex:!!binary('codex'),agy:!!binary('agy'),dsh:!!binary('dsh')}})
       }
       if(engine==='api'&&req.url==='/api/keys') {
@@ -888,20 +889,32 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
       }
       if(req.url!=='/api/ask') return json(404,{})
       }
-      if(req.url==='/api/status') return json(200,{status:await check(engine)})
+      if(req.url==='/api/status') {
+        const status=await checkAgent(engine)
+        const ls=getLoginStatus(engine)
+        return json(200,{status,...(ls?{login:ls}:{})})
+      }
       if(req.url==='/api/models') {
         const slot=engine+'@'+auth
+        const refresh=raw==='refresh'
         const hit=modelCache.get(slot)
-        if(hit&&Date.now()-hit.at<3600000&&raw!=='refresh') return json(200,{models:hit.models})
+        if(hit&&Date.now()-hit.at<3600000&&!refresh) return json(200,{models:hit.models})
         let list
-        // A compatible endpoint behind Claude Code serves the model IDs the user entered.
         // A compatible endpoint or relay serves the model IDs the user entered.
         if(auth==='key'&&creds.models(engine)?.length) list=creds.models(engine).map(id=>({id,name:id,efforts:[]}))
-        else list=await models(engine,auth==='key'?creds.forEngine(engine).env:undefined)
+        else list=await models(engine,auth==='key'?creds.forEngine(engine).env:undefined,{refresh,auth})
         modelCache.set(slot,{at:Date.now(),models:list})
         return json(200,{models:list})
       }
-      if(req.url==='/api/login') {const r=await login(engine);return json(200,r||{started:true})}
+      if(req.url==='/api/login') {
+        clearModelCacheFor(engine)
+        if(engine==='codex') clearIsolatedCodexModelCache()
+        const r=await loginAgent(engine,{onFinish:()=>{
+          clearModelCacheFor(engine)
+          if(engine==='codex') clearIsolatedCodexModelCache()
+        }})
+        return json(200,r||{started:true})
+      }
       if(req.url==='/api/list') return json(200,await sessions.list(engine,Math.max(0,parseInt(raw,10)||0)))
       if(req.url==='/api/read') {
         const [key,version]=raw.split('\n')

@@ -8,7 +8,8 @@ const {mkdtempSync,rmSync,writeFileSync,readFileSync,chmodSync,existsSync}=requi
 const {tmpdir}=require('node:os')
 const {join}=require('node:path')
 
-const {isolatedCodexHome}=require('../agents')
+const vm=require('node:vm')
+const {isolatedCodexHome,clearIsolatedCodexModelCache,listModels}=require('../agents')
 const {resolveCliProxyEnv,mergeNoProxy,resetProxyCache}=require('../proxy-fetch')
 const codex=require('../codex')
 const {createServer}=require('../server')
@@ -298,4 +299,184 @@ test('server & web client: X-ForkLearn-Ephemeral forwarding, sanitized error tra
   assert.match(studySrc,/function directAskConcurrency[\s\S]{0,260}\?3:4/)
   assert.match(studySrc,/setTimeout\(\(\)=>tCtl\.abort\(\),65000\)/)
   assert.match(studySrc,/if\(parsedOkCount===0&&batchErrCount===fastEntries\.length&&firstBatchErr\)/)
+})
+
+test('codex.models: paginates via nextCursor, filters hidden models, deduplicates, and aligns clientInfo.version',async t=>{
+  const dir=makeTmp(t)
+  const bin=makeFakeCodex(dir,`
+const rl=require('node:readline').createInterface({input:process.stdin})
+const send=o=>process.stdout.write(JSON.stringify(o)+'\\n')
+rl.on('line',line=>{
+  const m=JSON.parse(line)
+  if(m.method==='initialize') {
+    if(m.params?.clientInfo?.version!=='0.6.0') process.stderr.write('bad-ver\\n')
+    send({id:m.id,result:{}})
+  } else if(m.method==='model/list') {
+    const cur=m.params?.cursor||null
+    if(!cur) {
+      send({id:m.id,result:{nextCursor:'p2',data:[
+        {id:'m1',model:'gpt-6.2-sol',displayName:'GPT-6.2-Sol',isDefault:true,defaultReasoningEffort:'medium',supportedReasoningEfforts:[{reasoningEffort:'low'},{reasoningEffort:'medium'}]},
+        {id:'h1',model:'hidden-1',displayName:'Hidden',hidden:true,supportedReasoningEfforts:[]}
+      ]}})
+    } else if(cur==='p2') {
+      send({id:m.id,result:{nextCursor:null,data:[
+        {id:'m1-dup',model:'gpt-6.2-sol',displayName:'Duplicate',supportedReasoningEfforts:[]},
+        {id:'m2',model:'gpt-6.3-astra',displayName:'GPT-6.3-Astra',defaultReasoningEffort:'high',supportedReasoningEfforts:[{reasoningEffort:'high'},{reasoningEffort:'xhigh'}]}
+      ]}})
+    }
+  }
+})
+`)
+  const list=await codex.models({bin})
+  assert.deepEqual(list.map(x=>x.id),['gpt-6.2-sol','gpt-6.3-astra'])
+  assert.equal(list[0].name,'GPT-6.2-Sol')
+  assert.equal(list[1].name,'GPT-6.3-Astra')
+  assert.deepEqual(list[1].efforts,['high','xhigh'])
+})
+
+test('isolatedCodexHome & listModels: clears only isolated models_cache.json on refresh or auth change and falls back cleanly',async t=>{
+  const home=makeTmp(t)
+  const srcDir=makeTmp(t)
+  const srcAuth=join(srcDir,'auth.json')
+  const srcCache=join(srcDir,'models_cache.json')
+  const isoDir=join(home,'codex-isolated')
+  const isoCache=join(isoDir,'models_cache.json')
+  fs.mkdirSync(isoDir,{recursive:true})
+  writeFileSync(srcAuth,JSON.stringify({auth_mode:'chatgpt',last_refresh:'2026-12-25T00:00:00Z',tokens:{access_token:'tok-1'}}))
+  writeFileSync(srcCache,'{"models":["src-keep"]}')
+  writeFileSync(isoCache,'{"models":["stale"]}')
+
+  // 1. Initial sync creates/links auth.json and clears isolated models_cache.json without touching srcCache
+  isolatedCodexHome(home,srcDir)
+  assert.equal(existsSync(isoCache),false)
+  assert.equal(existsSync(srcCache),true)
+
+  // 2. Updating srcAuth in place (works for both symlink/hardlink and copy) clears isoCache again
+  writeFileSync(isoCache,'{"models":["stale-2"]}')
+  writeFileSync(srcAuth,JSON.stringify({auth_mode:'chatgpt',last_refresh:'2026-12-26T00:00:00Z',tokens:{access_token:'tok-2'}}))
+  isolatedCodexHome(home,srcDir)
+  assert.equal(existsSync(isoCache),false)
+  assert.equal(existsSync(srcCache),true)
+
+  // 3. clearIsolatedCodexModelCache and clearModelCache:true remove isoCache safely
+  writeFileSync(isoCache,'{"models":["stale-3"]}')
+  assert.equal(clearIsolatedCodexModelCache(home),true)
+  assert.equal(existsSync(isoCache),false)
+  writeFileSync(isoCache,'{"models":["stale-4"]}')
+  isolatedCodexHome(home,srcDir,{clearModelCache:true})
+  assert.equal(existsSync(isoCache),false)
+  assert.equal(existsSync(srcCache),true)
+
+  // 4. listModels('codex', ..., {refresh:true}) passes isolated CODEX_HOME and clears isoCache
+  writeFileSync(isoCache,'{"models":["stale-5"]}')
+  const calls=[]
+  const refreshed=await listModels('codex',()=>'/bin/codex',undefined,async({env})=>{
+    calls.push(env.CODEX_HOME||'')
+    return [{id:'gpt-6.3-astra',name:'GPT-6.3-Astra',efforts:['high']}]
+  },undefined,undefined,{},{refresh:true,auth:'account',home,sourceCodexHome:srcDir})
+  assert.deepEqual(refreshed.map(m=>m.id),['gpt-6.3-astra'])
+  assert.equal(calls[0],isoDir)
+  assert.equal(existsSync(isoCache),false)
+
+  // 5. Fallback to default env when isolated call returns empty
+  const fallbackCalls=[]
+  const fallback=await listModels('codex',()=>'/bin/codex',undefined,async({env})=>{
+    fallbackCalls.push(env.CODEX_HOME||'<default>')
+    return env.CODEX_HOME?[]:[{id:'gpt-base',name:'GPT-Base',efforts:[]}]
+  },undefined,undefined,{},{refresh:true,auth:'account',home,sourceCodexHome:srcDir})
+  assert.equal(fallbackCalls.length,2)
+  assert.equal(fallbackCalls[0],isoDir)
+  assert.equal(fallbackCalls[1],'<default>')
+  assert.deepEqual(fallback.map(m=>m.id),['gpt-base'])
+
+  // 6. When source auth.json is absent, refresh skips isolated dir directly
+  const emptySrc=makeTmp(t), emptyHome=makeTmp(t)
+  const noAuthCalls=[]
+  await listModels('codex',()=>'/bin/codex',undefined,async({env})=>{
+    noAuthCalls.push(env.CODEX_HOME||'<default>')
+    return [{id:'ok',name:'OK',efforts:[]}]
+  },undefined,undefined,{},{refresh:true,auth:'account',home:emptyHome,sourceCodexHome:emptySrc})
+  assert.deepEqual(noAuthCalls,['<default>'])
+})
+
+test('server & web client: /api/models refresh passthrough, /api/login cache invalidation, /api/status login state, and UI refresh/relogin invariants',async t=>{
+  let modelRound=0
+  let modelCalls=[]
+  let activeLogin=null
+  let finishLoginCb=null
+  const srv=createServer(
+    async()=>({answer:'ok'}),
+    undefined,
+    undefined,
+    {
+      models:async(eng,_extra,opts)=>{
+        modelRound++
+        modelCalls.push({eng,refresh:!!opts?.refresh,auth:opts?.auth})
+        return modelRound===1
+          ?[{id:'gpt-basic',name:'GPT-Basic',efforts:['low']}]
+          :[{id:'gpt-6.3-astra',name:'GPT-6.3-Astra',efforts:['high','xhigh']}]
+      },
+      check:async()=>'ready',
+      loginStatus:()=>activeLogin?{...activeLogin}:null,
+      login:async(eng,opts)=>{
+        activeLogin={id:'login-1',active:true,ok:null,startedAt:Date.now(),endedAt:null}
+        finishLoginCb=()=>{
+          activeLogin={...activeLogin,active:false,ok:true,endedAt:Date.now()}
+          opts?.onFinish?.(true)
+        }
+        return {started:true,url:'https://example.invalid/auth',loginId:'login-1'}
+      }
+    }
+  )
+  await new Promise((ok,no)=>srv.on('error',no).listen(0,'127.0.0.1',ok))
+  t.after(()=>srv.close())
+  const base=`http://127.0.0.1:${srv.address().port}`
+  const post=async(path,body='')=>fetch(base+path,{
+    method:'POST',
+    headers:{Origin:base,'Content-Type':'text/plain;charset=UTF-8','X-ForkLearn-Agent':'codex'},
+    body
+  })
+
+  // 1. Initial /api/models populates cache; second call hits cache
+  const m1=await (await post('/api/models','')).json()
+  const m1Cached=await (await post('/api/models','')).json()
+  assert.deepEqual(m1.models.map(x=>x.id),['gpt-basic'])
+  assert.deepEqual(m1Cached.models.map(x=>x.id),['gpt-basic'])
+  assert.equal(modelCalls.length,1)
+
+  // 2. body='refresh' bypasses cache and forwards refresh:true
+  const m2=await (await post('/api/models','refresh')).json()
+  assert.deepEqual(m2.models.map(x=>x.id),['gpt-6.3-astra'])
+  assert.equal(modelCalls.length,2)
+  assert.equal(modelCalls[1].refresh,true)
+
+  // 3. /api/login clears cache immediately, /api/status reports active:true while waiting, then active:false/ok:true after completion
+  const lr=await (await post('/api/login','')).json()
+  assert.equal(lr.loginId,'login-1')
+  const st1=await (await post('/api/status','')).json()
+  assert.equal(st1.status,'ready')
+  assert.equal(st1.login.id,'login-1')
+  assert.equal(st1.login.active,true)
+
+  // Cache was cleared on login start
+  await (await post('/api/models','')).json()
+  assert.equal(modelCalls.length,3)
+
+  // Finish login -> onFinish clears cache again
+  finishLoginCb()
+  const st2=await (await post('/api/status','')).json()
+  assert.equal(st2.login.active,false)
+  assert.equal(st2.login.ok,true)
+  await (await post('/api/models','')).json()
+  assert.equal(modelCalls.length,4)
+
+  // 4. Web client syntax & invariants
+  const appSrc=readFileSync(join(__dirname,'..','web','app.js'),'utf8')
+  const cssSrc=readFileSync(join(__dirname,'..','web','style.css'),'utf8')
+  new vm.Script(appSrc,{filename:'web/app.js'})
+  assert.match(appSrc,/dataset\.act='refresh-models'/)
+  assert.match(appSrc,/ls\.active===true/)
+  assert.match(appSrc,/\{relogin:true\}/)
+  assert.match(cssSrc,/\.menuRefreshBtn/)
+  assert.match(cssSrc,/:root\[data-theme="dark"\] \.menuRefreshBtn/)
 })

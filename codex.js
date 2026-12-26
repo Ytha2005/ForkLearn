@@ -340,6 +340,8 @@ function models({bin=codexPath(),env}={}) {
     const lines=createInterface({input:child.stdout})
     const done=(err,value)=>{clearTimeout(timer);lines.close();try{child.stdin.end()}catch{};killTree(child);err?reject(err):resolve(value)}
     const timer=setTimeout(()=>done(Error('读取 Codex 模型超时')),15000)
+    const seen=new Map()
+    let reqId=2, pages=0
     child.on('error',()=>done(Error('无法启动 Codex')))
     child.stdin.on('error',()=>{})
     child.stderr.resume()
@@ -348,15 +350,28 @@ function models({bin=codexPath(),env}={}) {
       try {msg=JSON.parse(line)} catch {return}
       if(msg.id===1) {
         child.stdin.write(JSON.stringify({method:'initialized',params:{}})+'\n')
-        child.stdin.write(JSON.stringify({id:2,method:'model/list',params:{}})+'\n')
-      } else if(msg.id===2) {
-        if(msg.error) return done(Error('Codex 未返回模型列表'))
-        done(null,(msg.result?.data||[]).filter(m=>!m.hidden).map(m=>({id:m.model||m.id,name:m.displayName||m.id,
-          efforts:(m.supportedReasoningEfforts||[]).map(e=>e.reasoningEffort).filter(e=>/^(low|medium|high|xhigh|max)$/.test(e)),
-          effort:m.defaultReasoningEffort,default:!!m.isDefault})))
+        child.stdin.write(JSON.stringify({id:reqId,method:'model/list',params:{limit:100}})+'\n')
+      } else if(msg.id===reqId) {
+        if(msg.error) return pages===0?done(Error('Codex 未返回模型列表')):done(null,[...seen.values()])
+        for(const m of (msg.result?.data||[])) {
+          if(m.hidden) continue
+          const id=m.model||m.id
+          if(!id||seen.has(id)) continue
+          seen.set(id,{id,name:m.displayName||m.id,
+            efforts:(m.supportedReasoningEfforts||[]).map(e=>e.reasoningEffort).filter(e=>/^(low|medium|high|xhigh|max)$/.test(e)),
+            effort:m.defaultReasoningEffort,default:!!m.isDefault})
+        }
+        pages++
+        const nextCursor=msg.result?.nextCursor
+        if(nextCursor&&pages<5) {
+          reqId++
+          child.stdin.write(JSON.stringify({id:reqId,method:'model/list',params:{limit:100,cursor:nextCursor}})+'\n')
+        } else {
+          done(null,[...seen.values()])
+        }
       }
     })
-    child.stdin.write(JSON.stringify({id:1,method:'initialize',params:{clientInfo:{name:'forklearn',title:'ForkLearn',version:'0.3.0'},capabilities:{experimentalApi:true}}})+'\n')
+    child.stdin.write(JSON.stringify({id:1,method:'initialize',params:{clientInfo:{name:'forklearn',title:'ForkLearn',version:'0.6.0'},capabilities:{experimentalApi:true}}})+'\n')
   })
 }
 module.exports={talk,models,threads,items,uuid,codexPath,findWinCodexDesktop,formatCodexError,sanitizeCodexDetail}

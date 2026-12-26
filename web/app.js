@@ -26,6 +26,7 @@ const paths={
   note:'M4 4h16v16H4z M8 9h8 M8 13h8 M8 17h5',
   folder:'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   pin:'M12 17v5M9 4h6l-1 6 3 3H7l3-3z',
+  refresh:'M21 12a9 9 0 1 1-2.64-6.36L21 8 M21 3v5h-5',
   sun:'M12 4V2m0 20v-2M4.93 4.93 3.51 3.51m16.98 16.98-1.42-1.42M2 12h2m16 0h2M4.93 19.07l-1.42 1.42M20.49 3.51l-1.42 1.42M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
   moon:'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z'
 }
@@ -2792,19 +2793,57 @@ function enginePicker(initial) {
         showMenuLoginGuide()
       }
       const t=prefs.models[modelSlot(engine)]||={}
-      right.append(menuTitle('模型'),el('div','optionSub loading','正在读取模型…'))
+      const titleRow=el('div','menuTitleRow',menuTitle('模型'))
+      if(src.key!=='apikey') {
+        const refreshBtn=button('refresh','刷新列表',async ev=>{
+          ev.stopPropagation()
+          refreshBtn.disabled=true
+          refreshBtn.classList.add('spinning')
+          const span=refreshBtn.querySelector('span')
+          if(span) span.textContent='刷新中…'
+          try {
+            const st=await api('status',engine).catch(()=>null)
+            if(st?.status) {
+              detected[engine]=st.status
+              const leftRow=left.querySelector(`[data-key="${engine}"] .optionText`)
+              if(leftRow) {
+                const subTxt=status(engine)==='未安装'?'未安装':''
+                const oldSub=leftRow.querySelector('.optionSub')
+                if(subTxt) {
+                  if(oldSub) oldSub.textContent=subTxt
+                  else leftRow.append(el('span','optionSub',subTxt))
+                } else oldSub?.remove()
+              }
+            }
+            const fresh=await loadModels(engine,true)
+            notice('已刷新 '+names[engine]+' 模型列表（共 '+fresh.length+' 个）')
+            if(pop.isConnected&&turn===drawing) draw()
+          } catch(err) {
+            notice(err.message||'刷新模型列表失败')
+            if(refreshBtn.isConnected) {
+              refreshBtn.disabled=false
+              refreshBtn.classList.remove('spinning')
+              if(span) span.textContent='刷新列表'
+            }
+          }
+        },'menuRefreshBtn','重新获取最新模型列表')
+        refreshBtn.dataset.act='refresh-models'
+        titleRow.append(refreshBtn)
+      }
+      const loadingEl=el('div','optionSub loading','正在读取模型…')
+      right.append(titleRow,loadingEl)
       openPop?.place()
       let found
       try {found=await loadModels(engine)}
       catch(err) {
         if(turn===drawing) {
-          right.lastChild.textContent=err.message
+          loadingEl.textContent=err.message
           if(src.key!=='apikey'&&detected[engine]!=='login'&&detected[engine]!=='missing') showMenuLoginGuide(err.message)
         }
         return
       }
       if(!pop.isConnected||turn!==drawing) return
-      right.lastChild.remove()
+      loadingEl.remove()
       // A saved choice can vanish (renamed alias, model withdrawn): fall back cleanly (or auto-select the sole configured API-key model).
       const unblocked=found.filter(m=>!m.blocked)
       if(t.model&&!unblocked.some(m=>m.id===t.model)) {
@@ -2899,32 +2938,60 @@ function settings(tab='agents',focusEngine='') {
   $('dialog footer').hidden=true
   show(activeTab)
 }
-async function triggerBrowserLogin(engine,btnEl,onReady) {
-  const origLabel=btnEl?.textContent||'浏览器登录'
+async function triggerBrowserLogin(engine,btnEl,onReady,opts={}) {
+  const isRelogin=Boolean(opts?.relogin||detected[engine]==='ready')
+  const origLabel=btnEl?.textContent||(isRelogin?'重登':'浏览器登录')
+  const restore=()=>{if(btnEl&&btnEl.isConnected){btnEl.disabled=false;btnEl.textContent=origLabel}}
+  delete modelLists[engine+'@account']
   if(btnEl) {btnEl.disabled=true;btnEl.textContent='正在打开…'}
   try {
     const res=await api('login',engine)
+    const loginId=res?.loginId||''
     if(res?.url) window.open(res.url,'_blank','noopener,noreferrer')
     if(btnEl) btnEl.textContent='等待授权…'
     notice('请在浏览器完成授权')
-    for(let tries=0;tries<36;tries++) {
-      await new Promise(r=>setTimeout(r,2500))
+    for(let tries=0;tries<90;tries++) {
+      await new Promise(r=>setTimeout(r,2000))
+      if(btnEl&&!btnEl.isConnected) return
       try {
         const st=await api('status',engine)
         detected[engine]=st.status
-        if(st.status==='ready') {
-          loadModels(engine,true).catch(()=>{})
+        const ls=st.login
+        if(loginId&&ls?.id===loginId) {
+          if(ls.active===true) continue
+          if(ls.ok===false) {
+            notice(names[engine]+(isRelogin?' 未完成重新登录':' 未完成登录'))
+            restore()
+            onReady?.()
+            return
+          }
+          if(st.status==='ready') {
+            delete modelLists[engine+'@account']
+            await loadModels(engine,true).catch(()=>{})
+            notice(names[engine]+(isRelogin?' 已重新登录，已刷新模型列表':' 已登录'))
+            restore()
+            onReady?.()
+            return
+          }
+          notice(names[engine]+' 尚未检测到有效登录状态')
+          restore()
+          onReady?.()
+          return
+        }
+        if(!isRelogin&&!ls&&st.status==='ready') {
+          delete modelLists[engine+'@account']
+          await loadModels(engine,true).catch(()=>{})
           notice(names[engine]+' 已登录')
+          restore()
           onReady?.()
           return
         }
       } catch {}
-      if(btnEl&&!btnEl.isConnected) return
     }
-    if(btnEl&&btnEl.isConnected) {btnEl.disabled=false;btnEl.textContent=origLabel}
+    restore()
   } catch(err) {
     notice(err.message)
-    if(btnEl&&btnEl.isConnected) {btnEl.disabled=false;btnEl.textContent=origLabel}
+    restore()
   }
 }
 
@@ -2974,13 +3041,22 @@ function buildSubscriptionRows({onPickEngine=null,focusEngine=''}={}) {
         if(onPickEngine) {
           actionHost.append(button(null,'使用',()=>onPickEngine(engine),'primary'))
         }
-        const reBtn=button(null,'重登',()=>triggerBrowserLogin(engine,reBtn,()=>refresh()),'border')
+        const reBtn=button(null,'重登',()=>triggerBrowserLogin(engine,reBtn,()=>refresh(),{relogin:true}),'border')
         actionHost.append(reBtn)
       } else if(curStatus!=='missing') {
         const webBtn=button(null,'浏览器登录',()=>triggerBrowserLogin(engine,webBtn,()=>refresh()),'primary')
         actionHost.append(webBtn)
       }
-      actionHost.append(button(null,'刷新',()=>{refresh();loadModels(engine,true).catch(()=>{})},'border'))
+      const refBtn=button(null,'刷新',async()=>{
+        refBtn.disabled=true
+        try {
+          await Promise.allSettled([refresh(),loadModels(engine,true)])
+          notice('已刷新状态与模型列表')
+        } finally {
+          if(refBtn.isConnected) refBtn.disabled=false
+        }
+      },'border')
+      actionHost.append(refBtn)
     }
     const refresh=async()=>{
       state.textContent='检测中…'
