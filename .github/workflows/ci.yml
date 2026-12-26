@@ -102,7 +102,7 @@ jobs:
           check_arch "$mnt/ForkLearn.app/Contents/MacOS/ForkLearn"
           check_arch "$mnt/ForkLearn.app/Contents/Resources/app/node_modules/onnxruntime-node/bin/napi-v6/darwin/${{ matrix.arch }}/onnxruntime_binding.node"
           check_arch "$mnt/ForkLearn.app/Contents/Resources/app/node_modules/onnxruntime-node/bin/napi-v6/darwin/${{ matrix.arch }}/libonnxruntime.1.23.2.dylib"
-          canvas_nodes="$(find "$mnt/ForkLearn.app/Contents/Resources/app/node_modules" -name 'canvas.darwin-*.node' -type f)"
+          canvas_nodes="$(find "$mnt/ForkLearn.app/Contents/Resources/app/node_modules" -name 'skia.darwin-*.node' -type f)"
           test -n "$canvas_nodes"
           while IFS= read -r cn; do
             check_arch "$cn"
