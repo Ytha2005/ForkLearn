@@ -1,5 +1,16 @@
 # 更新日志 (Changelog)
 
+## v1.0.14 (2026-12-26)
+
+> **感谢各位小伙伴的反馈和建议！** 本次彻底修复导入 WPS / PowerPoint 导出的含超大 1-bit `SMask` 公式 PDF 时触发 OOM 闪退的问题，并加固 Windows 端 Office 文档转 PDF 稳定性与脱敏诊断日志。已安装 `v1.0.0`–`v1.0.13` 的用户将收到约 1.8 MB 增量热更新提示，几秒即可完成升级。
+
+### 修复与优化
+- **根治超大 1-bit `SMask` PDF 内存爆涨闪退**：新增 `pdf-worker-patch.js`（兼容压缩版与未压缩版 `pdf.js` Worker），对带 `SMask`/`Mask` 的超大图像按 `4096px / 16M px` 等比收敛绘制尺寸，并在 `fillGrayBuffer` 对 `bpc === 1` 跳过全量展开、改用按位区域抗锯齿采样（保住公式细笔画且保持反转极性），彻底消除 1.9 MB 课件触发数十 GB 内存导致 Electron 渲染进程闪退。
+- **强制刷新 Worker 缓存与图像上限兜底**：`server.js` `/pdf/*` 去除查询参数后动态应用补丁并缓存；`web/study.js` 更新 `PDF_WORKER_PATH` 为 `/pdf/build/pdf.worker.min.mjs?v=smask1` 绕过 Chromium 24 小时磁盘缓存，并在 `getDocument` 增设 `maxImageSize: 64 * 1024 * 1024`。
+- **加固 Windows Office 转换与诊断日志**：`office-convert.js` 为 Windows COM 转换脚本禁用交互弹窗与宏警告（`DisplayAlerts` + `AutomationSecurity = 3`），并新增 `withBuiltinLock` 串行锁防止高核数机器并发拉起多个隐藏渲染窗口 OOM；`/api/convert-office` 补充脱敏 `convert_office` / `convert_office_err` 轨迹日志。
+
+---
+
 ## v1.0.13 (2026-12-26)
 
 > **感谢各位小伙伴的反馈和建议！** 本次彻底修复 **Markdown 导出被截断在 1,200 字**、**出处引用逐页刷屏** 以及 **外部阅读器公式与排版错乱** 的问题。已安装 `v1.0.0`–`v1.0.12` 的用户将收到约 1.8 MB 增量热更新提示，几秒即可完成升级。

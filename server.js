@@ -13,6 +13,7 @@ const {handleCodexBridge,handleClaudeBridge}=require('./codex-bridge')
 const {runDirectLLM}=require('./direct-llm')
 const {proxyFetch}=require('./proxy-fetch')
 const {createVaultStore}=require('./vault')
+const {patchPdfWorkerSource}=require('./pdf-worker-patch')
 const {saveBackupSnapshot,listBackupSnapshots,readBackupSnapshot,buildSanitizedDiagnostics}=require('./diagnostics')
 const {buildOfficeRenderPageHtml,OFFICE_RENDER_SCRIPT_JS}=require('./office-pdf')
 const {DEFAULT_MANIFEST_URLS,checkForHotUpdate,downloadAndInstallHotUpdate,readUpdateState}=require('./hot-updater')
@@ -261,14 +262,18 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
         return res.end(body)
       }catch{return json(404,{})}
     }
-    if(req.method==='GET' && !req.url.includes('..') && /^\/pdf\/(?:build\/pdf(?:\.worker\.min)?\.mjs|cmaps\/[\w.-]+\.bcmap|iccs\/[\w.-]+\.icc|standard_fonts\/[\w.-]+\.(?:pfb|ttf)|wasm\/[\w.-]+\.(?:wasm|m?js))$/.test(req.url)){
+    const pdfPath=req.method==='GET'?req.url.split('?')[0]:''
+    if(req.method==='GET' && !pdfPath.includes('..') && /^\/pdf\/(?:build\/pdf(?:\.worker\.min)?\.mjs|cmaps\/[\w.-]+\.bcmap|iccs\/[\w.-]+\.icc|standard_fonts\/[\w.-]+\.(?:pfb|ttf)|wasm\/[\w.-]+\.(?:wasm|m?js))$/.test(pdfPath)){
       try{
-        let cached=pdfStaticCache.get(req.url)
+        let cached=pdfStaticCache.get(pdfPath)
         if(!cached){
-          const body=readFileSync(join(baseRoot,'node_modules/pdfjs-dist',req.url.slice(5)))
-          const ct=req.url.endsWith('.wasm')?'application/wasm':/\.m?js$/.test(req.url)?'text/javascript; charset=utf-8':'application/octet-stream'
+          const raw=readFileSync(join(baseRoot,'node_modules/pdfjs-dist',pdfPath.slice(5)))
+          const body=(pdfPath==='/pdf/build/pdf.worker.min.mjs'||pdfPath==='/pdf/build/pdf.worker.mjs')
+            ?Buffer.from(patchPdfWorkerSource(raw.toString('utf8')).code,'utf8')
+            :raw
+          const ct=pdfPath.endsWith('.wasm')?'application/wasm':/\.m?js$/.test(pdfPath)?'text/javascript; charset=utf-8':'application/octet-stream'
           cached={body,ct}
-          if(pdfStaticCache.size<96) pdfStaticCache.set(req.url,cached)
+          if(pdfStaticCache.size<96) pdfStaticCache.set(pdfPath,cached)
         }
         res.writeHead(200,{'Content-Type':cached.ct,'Cache-Control':'public, max-age=86400'})
         return res.end(cached.body)
@@ -388,6 +393,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
         return json(200,{ok:true})
       }
       if(req.url==='/api/convert-office'){
+        const t0=Date.now()
         const ext=String(req.headers['x-forklearn-ext']||'').replace(/^\./,'').toLowerCase()
         if(!OFFICE_EXTS.has(ext)) return json(400,{error:'不支持的 Office 文档格式'})
         const chunks=[]
@@ -400,6 +406,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           const builtinHook=makeBuiltinOfficeHook()
           const forceBuiltin=req.headers['x-forklearn-force-builtin']==='1'&&!!builtinHook
           const out=await convertOfficeBufferToPdf(Buffer.concat(chunks),ext,{dataDir,builtinRenderer:builtinHook,forceBuiltin})
+          trace('convert_office',{ext,bytes:size,engine:out.engine,cached:out.cached?1:0,pdfBytes:out.pdf.length,ms:Date.now()-t0})
           res.writeHead(200,{
             'Content-Type':'application/pdf',
             'Content-Length':out.pdf.length,
@@ -410,6 +417,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           return res.end(out.pdf)
         }catch(err){
           const status=err?.code==='NO_OFFICE_ENGINE'?503:(err?.code==='ENCRYPTED_FILE'?422:500)
+          trace('convert_office_err',{ext,bytes:size,code:err?.code||'CONVERT_FAILED',ms:Date.now()-t0,err:sanitizeTraceErr(err?.message||err)})
           return json(status,{error:err.message,code:err?.code||'CONVERT_FAILED',engine:detectOfficeEngine(dataDir,{hasBuiltin:typeof builtinOfficeRenderer==='function'})})
         }
       }

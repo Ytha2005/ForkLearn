@@ -204,41 +204,56 @@ function withWinComLock(group,fn) {
   return next
 }
 
+let builtinLock=Promise.resolve()
+function withBuiltinLock(fn) {
+  const next=builtinLock.then(fn,fn)
+  builtinLock=next.catch(()=>{})
+  return next
+}
+
+function buildWindowsComScript(isPpt) {
+  return isPpt?[
+    '$ErrorActionPreference = "Stop"',
+    '$app = $null',
+    'foreach ($prog in @("PowerPoint.Application","KWPP.Application")) { try { $app = New-Object -ComObject $prog; break } catch {} }',
+    'if (-not $app) { throw "NO_COM_PPT" }',
+    'try { $app.DisplayAlerts = 1 } catch {}',
+    'try { $app.AutomationSecurity = 3 } catch {}',
+    '$hadOpen = $false',
+    'try { $hadOpen = ($app.Presentations.Count -gt 0) } catch {}',
+    '$pres = $null',
+    'try {',
+    '  $pres = $app.Presentations.Open($env:FL_IN, $true, $false, $false)',
+    '  $pres.SaveAs($env:FL_OUT, 32)',
+    '} finally {',
+    '  try { if ($pres) { $pres.Close() } } catch {}',
+    '  try { if (-not $hadOpen -and $app.Presentations.Count -eq 0) { $app.Quit() } } catch {}',
+    '}'
+  ].join('\n'):[
+    '$ErrorActionPreference = "Stop"',
+    '$app = $null',
+    'foreach ($prog in @("Word.Application","KWPS.Application")) { try { $app = New-Object -ComObject $prog; break } catch {} }',
+    'if (-not $app) { throw "NO_COM_WORD" }',
+    'try { $app.DisplayAlerts = 0 } catch {}',
+    'try { $app.AutomationSecurity = 3 } catch {}',
+    '$hadOpen = $false',
+    'try { $hadOpen = ($app.Documents.Count -gt 0) } catch {}',
+    'try { if (-not $hadOpen) { $app.Visible = $false } } catch {}',
+    '$doc = $null',
+    'try {',
+    '  $doc = $app.Documents.Open($env:FL_IN, $false, $true)',
+    '  $doc.ExportAsFixedFormat($env:FL_OUT, 17)',
+    '} finally {',
+    '  try { if ($doc) { $doc.Close($false) } } catch {}',
+    '  try { if (-not $hadOpen -and $app.Documents.Count -eq 0) { $app.Quit($false) } } catch {}',
+    '}'
+  ].join('\n')
+}
+
 function runWindowsComPdf(inputPath,outPdfPath,ext,timeoutMs=90000) {
   const isPpt=['ppt','pptx','pptm','pps','ppsx','odp'].includes(ext)
   return withWinComLock(isPpt?'ppt':'word',()=>new Promise((resolve,reject)=>{
-    const script=isPpt?[
-      '$ErrorActionPreference = "Stop"',
-      '$app = $null',
-      'foreach ($prog in @("PowerPoint.Application","KWPP.Application")) { try { $app = New-Object -ComObject $prog; break } catch {} }',
-      'if (-not $app) { throw "NO_COM_PPT" }',
-      '$hadOpen = $false',
-      'try { $hadOpen = ($app.Presentations.Count -gt 0) } catch {}',
-      '$pres = $null',
-      'try {',
-      '  $pres = $app.Presentations.Open($env:FL_IN, $true, $false, $false)',
-      '  $pres.SaveAs($env:FL_OUT, 32)',
-      '} finally {',
-      '  try { if ($pres) { $pres.Close() } } catch {}',
-      '  try { if (-not $hadOpen -and $app.Presentations.Count -eq 0) { $app.Quit() } } catch {}',
-      '}'
-    ].join('\n'):[
-      '$ErrorActionPreference = "Stop"',
-      '$app = $null',
-      'foreach ($prog in @("Word.Application","KWPS.Application")) { try { $app = New-Object -ComObject $prog; break } catch {} }',
-      'if (-not $app) { throw "NO_COM_WORD" }',
-      '$hadOpen = $false',
-      'try { $hadOpen = ($app.Documents.Count -gt 0) } catch {}',
-      'try { if (-not $hadOpen) { $app.Visible = $false } } catch {}',
-      '$doc = $null',
-      'try {',
-      '  $doc = $app.Documents.Open($env:FL_IN, $false, $true)',
-      '  $doc.ExportAsFixedFormat($env:FL_OUT, 17)',
-      '} finally {',
-      '  try { if ($doc) { $doc.Close($false) } } catch {}',
-      '  try { if (-not $hadOpen -and $app.Documents.Count -eq 0) { $app.Quit($false) } } catch {}',
-      '}'
-    ].join('\n')
+    const script=buildWindowsComScript(isPpt)
     execFile('powershell.exe',['-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',script],{
       timeout:timeoutMs,
       windowsHide:true,
@@ -325,7 +340,7 @@ async function convertOfficeBufferToPdf(bytes,ext,opts={}) {
       } else if(detected.engine==='windows-com'||detected.engine==='windows-com+builtin') {
         const comGroup=['ppt','pptx','pptm','pps','ppsx','odp'].includes(cleanExt)?'ppt':'word'
         if(winComMissing[comGroup]&&builtinRenderer) {
-          pdfBuf=await builtinRenderer(inPath,cleanExt,opts.timeoutMs||75000)
+          pdfBuf=await withBuiltinLock(()=>builtinRenderer(inPath,cleanExt,opts.timeoutMs||75000))
           usedEngine='builtin-electron'
         } else {
           try {
@@ -334,7 +349,7 @@ async function convertOfficeBufferToPdf(bytes,ext,opts={}) {
           } catch(comErr) {
             if(/NO_COM_(?:WORD|PPT)/i.test(String(comErr?.message||''))) winComMissing[comGroup]=true
             if(builtinRenderer) {
-              pdfBuf=await builtinRenderer(inPath,cleanExt,opts.timeoutMs||75000)
+              pdfBuf=await withBuiltinLock(()=>builtinRenderer(inPath,cleanExt,opts.timeoutMs||75000))
               usedEngine='builtin-electron'
             } else {
               throw comErr
@@ -342,7 +357,7 @@ async function convertOfficeBufferToPdf(bytes,ext,opts={}) {
           }
         }
       } else if(detected.engine==='builtin-electron'&&builtinRenderer) {
-        pdfBuf=await builtinRenderer(inPath,cleanExt,opts.timeoutMs||75000)
+        pdfBuf=await withBuiltinLock(()=>builtinRenderer(inPath,cleanExt,opts.timeoutMs||75000))
         usedEngine='builtin-electron'
       }
       if(!pdfBuf) throw Error('Office 文档转 PDF 未生成有效结果')
@@ -398,6 +413,8 @@ module.exports={
   findLibreOffice,
   detectOfficeEngine,
   isEncryptedOfficeBuffer,
+  buildWindowsComScript,
+  withBuiltinLock,
   convertOfficeBufferToPdf,
   installOfficeEngine
 }

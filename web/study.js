@@ -1892,11 +1892,12 @@ const Study=(()=>{
     })().finally(()=>{pdfModulePromise=null})
     return pdfModulePromise
   }
+  const PDF_WORKER_PATH='/pdf/build/pdf.worker.min.mjs?v=smask1'
   async function ensurePdfWorkerBlobUrl(){
     if(pdfWorkerBlobUrl)return pdfWorkerBlobUrl
     if(pdfWorkerBlobPromise)return pdfWorkerBlobPromise
     pdfWorkerBlobPromise=(async()=>{
-      const srcUrl=pdfOrigin()+'/pdf/build/pdf.worker.min.mjs'
+      const srcUrl=pdfOrigin()+PDF_WORKER_PATH
       for(let attempt=0;attempt<3;attempt++){
         try{
           const res=await fetch(srcUrl,{cache:'force-cache'})
@@ -1918,7 +1919,7 @@ const Study=(()=>{
     if(globalThis.pdfjsWorker?.WorkerMessageHandler)return true
     for(let attempt=0;attempt<3;attempt++){
       try{
-        const mod=await import('/pdf/build/pdf.worker.min.mjs')
+        const mod=await import(PDF_WORKER_PATH)
         if(mod?.WorkerMessageHandler){
           globalThis.pdfjsWorker=mod
           return true
@@ -1957,7 +1958,7 @@ const Study=(()=>{
     if(sharedPdfWorker&&!sharedPdfWorker.destroyed)return sharedPdfWorker
     if(sharedPdfWorkerPromise)return sharedPdfWorkerPromise
     sharedPdfWorkerPromise=(async()=>{
-      const httpSrc=pdfOrigin()+'/pdf/build/pdf.worker.min.mjs'
+      const httpSrc=pdfOrigin()+PDF_WORKER_PATH
       const blobSrc=await ensurePdfWorkerBlobUrl()
       lib.GlobalWorkerOptions.workerSrc=blobSrc||httpSrc
       let w
@@ -2011,7 +2012,7 @@ const Study=(()=>{
   async function pdf(bytes,{dedicatedWorker=false}={}){
     const lib=await loadPdfModule()
     const base=pdfOrigin()
-    const httpSrc=base+'/pdf/build/pdf.worker.min.mjs'
+    const httpSrc=base+PDF_WORKER_PATH
     const openOnce=async()=>{
       const safeBytes=bytes instanceof Uint8Array?bytes.slice():bytes
       const opts={
@@ -2021,6 +2022,7 @@ const Study=(()=>{
         iccUrl:base+'/pdf/iccs/',
         standardFontDataUrl:base+'/pdf/standard_fonts/',
         wasmUrl:base+'/pdf/wasm/',
+        maxImageSize:64*1024*1024,
         isEvalSupported:false,
         verbosity:lib.VerbosityLevel?.ERRORS??0
       }
