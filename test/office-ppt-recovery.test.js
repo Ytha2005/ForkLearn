@@ -8,6 +8,8 @@ const vm=require('node:vm')
 const {pathToFileURL}=require('node:url')
 
 const {
+  isExecutablePath,
+  findInPath,
   parseRegQueryValues,
   detectOfficeEngine,
   buildWindowsComScript,
@@ -15,6 +17,28 @@ const {
   resetOfficeEngineCaches
 }=require('../office-convert')
 const {createServer}=require('../server')
+
+test('isExecutablePath and findInPath accept WindowsApps APPEXECLINK reparse points (winget.exe)',t=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'fl-exec-test-'))
+  t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}))
+  const regular=path.join(tmp,'tool.bin')
+  fs.writeFileSync(regular,'ok')
+  assert.equal(isExecutablePath(regular,'darwin'),true)
+  assert.equal(isExecutablePath(regular,'win32'),true)
+  assert.equal(isExecutablePath(tmp,'win32'),false)
+  assert.equal(isExecutablePath(path.join(tmp,'missing.exe'),'win32'),false)
+
+  // Dangling symlink simulates WindowsApps APPEXECLINK where statSync throws ENOENT/EACCES
+  if(process.platform!=='win32'){
+    const linkPath=path.join(tmp,'winget-alias.exe')
+    fs.symlinkSync(path.join(tmp,'nonexistent-target.exe'),linkPath)
+    assert.equal(isExecutablePath(linkPath,'darwin'),false)
+    assert.equal(isExecutablePath(linkPath,'win32'),true)
+  }else{
+    const foundWinget=findInPath(['winget.exe','winget'])
+    if(foundWinget) assert.equal(isExecutablePath(foundWinget,'win32'),true)
+  }
+})
 
 test('parseRegQueryValues extracts Windows Registry LibreOffice UNO and App Paths cleanly',()=>{
   const unoOut=[

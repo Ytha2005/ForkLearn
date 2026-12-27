@@ -1,5 +1,15 @@
 # 更新日志 (Changelog)
 
+## v1.0.16 (2026-12-27)
+
+> **感谢各位小伙伴的反馈和建议！** 本次已在装有真实 **WPS Office x64（COM）** 与 **LibreOffice 26.8.4** 的 Windows 10 实机完成旧版 `.ppt` 单份、5 并发批量与双引擎协同全链路验收，并修复实测发现的 Windows `winget.exe` 探测失效问题。已安装 `v1.0.0`–`v1.0.15` 的用户将收到约 1.8 MB 增量热更新提示，几秒即可完成升级。
+
+### 修复与实机验收
+- **修复 Windows 下「一键安装 LibreOffice」误判不可用**：`findInPath` 原先仅调用 `fs.existsSync`/`fs.statSync`，在 Windows 10/11 的 `WindowsApps\winget.exe`（`APPEXECLINK` 重解析点）上会返回 `false`/`EACCES`，导致 `canAutoInstall` 恒为 `false`。现新增 `isExecutablePath`（兼容 `lstatSync` 重解析点）并兜底探测 `%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe`。
+- **真实 Windows 10 双引擎实测验证**：实装 WPS Office x64（`PowerPoint.Application` / `KWPP.Application` / `Word.Application` / `KWPS.Application`）与 LibreOffice 26.8.4 后，实测旧版 27 页公式 `.ppt` 优先走 `windows-com`（单份 4.2s、5 并发 16.1s 全过、画面 `℘`/`∈`/`∅`/`≠`/`→`/`ϕ` 全数清晰且零 PUA 残留），`libreoffice` 5 并发（14.8s 全过、零残留进程）作为自动回退同样验证通过。
+
+---
+
 ## v1.0.15 (2026-12-27)
 
 > **感谢各位小伙伴的反馈和建议！** 本次重点修复 Windows 环境下旧版 `.ppt` 导入后只显示文字、缺少失败原因与重试入口，以及 LibreOffice 转换 PDF 时公式 `Symbol` / `Euclid Symbol` 符号出现私有码位（如 `∈`、`℘`、`∅`、`≠`、`→`、`∪`）的问题，并新增原课程内一键重试与替换为导出 PDF（保留全部讲解、习题与进度）。已安装 `v1.0.0`–`v1.0.14` 的用户将收到约 1.8 MB 增量热更新提示，几秒即可完成升级。

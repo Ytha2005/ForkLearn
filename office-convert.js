@@ -34,13 +34,31 @@ function defaultDataDir() {
   )
 }
 
+function isExecutablePath(p,platform=process.platform) {
+  if(!p) return false
+  try {
+    if(fs.statSync(p).isFile()) return true
+  } catch {}
+  if(platform==='win32') {
+    try {
+      const lst=fs.lstatSync(p)
+      if(lst.isFile()||(lst.isSymbolicLink()&&!lst.isDirectory())) return true
+    } catch {}
+  }
+  return false
+}
+
 function findInPath(names) {
   const pathEnv=process.env.PATH||''
   const dirs=pathEnv.split(isWin?';':':').filter(Boolean)
+  if(isWin&&names.some(n=>String(n).toLowerCase()==='winget.exe'||String(n).toLowerCase()==='winget')) {
+    const winApps=join(process.env.LOCALAPPDATA||'','Microsoft','WindowsApps')
+    if(process.env.LOCALAPPDATA&&!dirs.some(d=>d.toLowerCase()===winApps.toLowerCase())) dirs.push(winApps)
+  }
   for(const d of dirs) {
     for(const n of names) {
       const p=join(d,n)
-      try { if(fs.existsSync(p)&&fs.statSync(p).isFile()) return p } catch {}
+      if(isExecutablePath(p)) return p
     }
   }
   return ''
@@ -709,6 +727,8 @@ function installOfficeEngine(dataDir=defaultDataDir()) {
 
 module.exports={
   OFFICE_EXTS,
+  isExecutablePath,
+  findInPath,
   parseRegQueryValues,
   detectWindowsComApps,
   findLibreOffice,
