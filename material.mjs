@@ -1,5 +1,7 @@
 // Structure analysis uses the whole document. A page number always denotes a
 // physical page in the imported file, never a number printed in its footer.
+import {decodePdfSymbolPua} from './office-media.mjs'
+export {decodePdfSymbolPua} from './office-media.mjs'
 const clean=s=>(s||'').replace(/\s+/g,' ').trim()
 const key=s=>clean(s).normalize('NFKC').replace(/\s/g,'').toLowerCase()
 const numbered=/^(\d+(?:\.\d+){1,4}|第[〇零一二三四五六七八九十百千\d]+[编章课节讲单元部分]+|(?:chapter|unit|lesson|module|section|part)\s+(?:\d+|[ivxlcdm]+)\b)\s*[.:：、-]?\s*/i
@@ -1137,8 +1139,14 @@ export function isBrokenEquationTitleLine(txt=''){
   return false
 }
 
-export function pdfPage(items,viewport,bookmark){
-  const rawVisible=visiblePDF(items),base=typicalSize(rawVisible)
+export function pdfPage(items,viewport,bookmark,fontNames=null){
+  const normItems=Array.isArray(items)?items.map(t=>{
+    if(!t||typeof t.str!=='string'||!/[\uF020-\uF0FE\uF8E5]/.test(t.str))return t
+    const fn=fontNames&&t.fontName?String(fontNames[t.fontName]||''):''
+    const norm=decodePdfSymbolPua(t.str,fn)
+    return norm===t.str?t:{...t,str:norm}
+  }):items
+  const rawVisible=visiblePDF(normItems),base=typicalSize(rawVisible)
   // Deduplicate PowerPoint/Word drop-shadow ghost text rendered twice at nearly identical (x, y) coordinates
   // (handles both whole-title shadow "第六章第六章" and token-split shadow "二、二、民法民法商").
   const visible=[], placedByStr=new Map()

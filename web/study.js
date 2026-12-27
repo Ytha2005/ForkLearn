@@ -332,43 +332,83 @@ const Study=(()=>{
       if(s.notes.some(t=>typeof t.text!=='string'||(t.title!=null&&typeof t.title!=='string')||(t.kind!=null&&typeof t.kind!=='string')||(t.sec!=null&&typeof t.sec!=='string')||(t.pinned!=null&&typeof t.pinned!=='boolean')||(t.mastered!=null&&typeof t.mastered!=='boolean')))fail()
     }
   }
-  let officeEngineStatusCache=null
+  let officeEngineStatusCache=null, officeEngineStatusAt=0
+  const OFFICE_STATUS_TTL_MS=15000
+  const autoTriedOfficeDocs=new Set()
+  function formatOfficeEngineName(eng=''){
+    const e=String(eng||'').toLowerCase()
+    if(e==='windows-com+libreoffice')return '本机 Office / WPS + LibreOffice'
+    if(e==='windows-com+builtin')return '本机 Office / WPS + 内置引擎'
+    if(e==='windows-com')return '本机 PowerPoint / Word / WPS'
+    if(e==='libreoffice')return 'LibreOffice'
+    if(e==='builtin-electron')return '内置引擎'
+    if(e==='none'||!e)return '未检测到外部引擎'
+    return e
+  }
+  function engineSupportsOfficeExt(st,ext){
+    const e=String(ext||'').replace(/^\./,'').toLowerCase()
+    if(!st?.available)return false
+    if(['ppt','pps','odp','odt'].includes(e)){
+      return st.canConvertLegacyPpt!=null?!!st.canConvertLegacyPpt:(st.engine!=='builtin-electron')
+    }
+    if(['doc','rtf'].includes(e)){
+      return st.canConvertLegacyDoc!=null?!!st.canConvertLegacyDoc:(st.engine!=='builtin-electron')
+    }
+    return true
+  }
+  function isUnconvertedOfficeDoc(d){
+    return !!(d&&!d.missing&&!d.generated&&!d.convertedFromOffice&&OFFICE_CONVERT_EXTS.includes(String(d.ext||'').toLowerCase()))
+  }
   async function getOfficeEngineStatus(force=false){
-    if(local)return {available:false,engine:'none'}
-    if(officeEngineStatusCache&&!force)return officeEngineStatusCache
+    if(local)return {available:false,engine:'none',canConvertLegacyPpt:false,canConvertLegacyDoc:false,engines:[]}
+    if(officeEngineStatusCache&&!force&&(Date.now()-officeEngineStatusAt<OFFICE_STATUS_TTL_MS))return officeEngineStatusCache
     try{
       const res=await fetch('/api/office-engine',{method:'POST',headers:{'X-ForkLearn-Agent':'api'}})
-      if(res.ok){officeEngineStatusCache=await res.json();return officeEngineStatusCache}
+      if(res.ok){
+        officeEngineStatusCache=await res.json()
+        officeEngineStatusAt=Date.now()
+        return officeEngineStatusCache
+      }
     }catch{}
-    return {available:false,engine:'none'}
+    return officeEngineStatusCache||{available:false,engine:'none',canConvertLegacyPpt:false,canConvertLegacyDoc:false,engines:[]}
   }
   const OFFICE_CONVERT_EXTS=['doc','docx','docm','dotx','dotm','ppt','pptx','pptm','pps','ppsx','odt','odp','rtf']
-  async function convertOfficeToPdfClient(bytes,ext){
-    if(local||!OFFICE_CONVERT_EXTS.includes(ext))return null
+  async function convertOfficeToPdfClient(bytes,ext,{noCache=false}={}){
+    if(local||!OFFICE_CONVERT_EXTS.includes(ext))return {ok:false,error:'当前环境不支持本地 Office 转 PDF',code:'NO_OFFICE_ENGINE',failedEngine:'none',attempted:[]}
     try{
-      const res=await fetch('/api/convert-office',{
-        method:'POST',
-        headers:{'X-ForkLearn-Agent':'api','X-ForkLearn-Ext':ext,'Content-Type':'application/octet-stream'},
-        body:bytes
-      })
+      const headers={'X-ForkLearn-Agent':'api','X-ForkLearn-Ext':ext,'Content-Type':'application/octet-stream'}
+      if(noCache)headers['X-ForkLearn-No-Cache']='1'
+      const res=await fetch('/api/convert-office',{method:'POST',headers,body:bytes})
       if(!res.ok){
-        if(res.status===503)officeEngineStatusCache={available:false,engine:'none'}
+        let j=null
+        try{j=await res.json()}catch{}
+        if(j?.engine&&typeof j.engine==='object'){
+          officeEngineStatusCache=j.engine
+          officeEngineStatusAt=Date.now()
+        }
         if(res.status===422){
-          let msg='文件已加密或设有打开密码，请先解除密码或导出为 PDF 后再导入'
-          try{const j=await res.json();if(j?.error)msg=j.error}catch{}
+          const msg=j?.error||'文件已加密或设有打开密码，请先解除密码或导出为 PDF 后再导入'
           const err=Error(msg);err.code='ENCRYPTED_FILE'
           throw err
         }
-        return null
+        return {
+          ok:false,
+          error:String(j?.error||('转换失败（HTTP '+res.status+'）')).slice(0,260),
+          code:String(j?.code||(res.status===503?'NO_OFFICE_ENGINE':'CONVERT_FAILED')),
+          failedEngine:String(j?.failedEngine||j?.engine?.engine||''),
+          attempted:Array.isArray(j?.attempted)?j.attempted:[]
+        }
       }
       const ct=String(res.headers.get('content-type')||'').toLowerCase()
-      if(!ct.includes('application/pdf'))return null
+      if(!ct.includes('application/pdf'))return {ok:false,error:'转换服务未返回有效 PDF',code:'CONVERT_FAILED',failedEngine:'',attempted:[]}
       const pdfBytes=new Uint8Array(await res.arrayBuffer())
-      if(pdfBytes.length<32||pdfBytes[0]!==0x25||pdfBytes[1]!==0x50||pdfBytes[2]!==0x44||pdfBytes[3]!==0x46)return null
-      return {pdfBytes,engine:res.headers.get('x-forklearn-office-engine')||'native'}
+      if(pdfBytes.length<32||pdfBytes[0]!==0x25||pdfBytes[1]!==0x50||pdfBytes[2]!==0x44||pdfBytes[3]!==0x46){
+        return {ok:false,error:'生成的 PDF 文件头无效',code:'CONVERT_FAILED',failedEngine:'',attempted:[]}
+      }
+      return {ok:true,pdfBytes,engine:res.headers.get('x-forklearn-office-engine')||'native',cached:res.headers.get('x-forklearn-office-cached')==='1'}
     }catch(e){
       if(e?.code==='ENCRYPTED_FILE')throw e
-      return null
+      return {ok:false,error:String(e?.message||'连接本地转换服务失败').slice(0,200),code:'NETWORK_ERROR',failedEngine:'',attempted:[]}
     }
   }
   async function mergeOfficeXmlTextIntoPdfPages(pdfPages,rawBytes,origExt){
@@ -404,42 +444,239 @@ const Study=(()=>{
     return pdfPages
   }
   const upgradingOfficeDocs=new Set()
-  async function upgradeOfficeDocToPdf(r,d){
-    if(local||!d||!OFFICE_CONVERT_EXTS.includes(d.ext)||d.missing||d.convertedFromOffice)return false
+  function confirmPageCountChangeModal(label,oldCount,newCount,impact){
+    const parts=[]
+    if(impact.sectionsCount)parts.push(`大纲小节 ${impact.sectionsCount} 个`+(impact.clampedSections?`（其中 ${impact.clampedSections} 个超出新页码范围将自动收束）`:''))
+    if(impact.notesCount)parts.push(`笔记/卡片 ${impact.notesCount} 条`+(impact.clampedNotes?`（${impact.clampedNotes} 条将自动收束）`:''))
+    if(impact.quizzesCount)parts.push(`习题 ${impact.quizzesCount} 道`+(impact.clampedQuizzes?`（${impact.clampedQuizzes} 道将自动收束）`:''))
+    if(impact.bankCount)parts.push(`题库 ${impact.bankCount} 道`+(impact.clampedBank?`（${impact.clampedBank} 道将自动收束）`:''))
+    if(impact.chatRefsCount)parts.push(`历史引用 ${impact.chatRefsCount} 处`+(impact.clampedChatRefs?`（${impact.clampedChatRefs} 处将自动收束）`:''))
+    return new Promise(resolve=>{
+      let settled=false
+      const finish=val=>{if(settled)return;settled=true;resolve(val)}
+      modal('页数有变化，确认'+label+'？',[
+        hint(`原文档 ${oldCount} 页 → 新文档 ${newCount} 页。`),
+        ...(parts.length?[hint('受影响关联：'+parts.join('、')+'。')]:[]),
+        hint('已有讲解、习题、笔记和对话进度都会保留；更新后请顺手核对页码引用。')
+      ],'确认应用',()=>finish(true))
+      const cancelBtn=$('#cancel')
+      if(cancelBtn){
+        const prev=cancelBtn.onclick
+        cancelBtn.onclick=e=>{finish(false);if(typeof prev==='function')prev(e)}
+      }
+      const prevClose=dialog.onclose
+      dialog.addEventListener('close',()=>finish(false),{once:true})
+      void prevClose
+    })
+  }
+  async function applyDocSourceUpdate(r,d,next,{interactive=false,label='更新原页'}={}){
+    const s=r?.study
+    if(!s||!d||!next?.pages?.length)return {ok:false,error:'新文档未读到有效页面'}
+    const oldPages=Array.isArray(d.pages)?d.pages:[]
+    const oldCount=oldPages.length
+    const newCount=next.pages.length
+    const treeNodes=nodes.filter(t=>rootOf(t)===r)
+    const impact=L.inspectDocPageRefImpact
+      ?L.inspectDocPageRefImpact(s,treeNodes,d.id,oldCount,newCount)
+      :{oldCount,newCount,changed:oldCount!==newCount,shrunk:newCount<oldCount,sectionsCount:0,clampedSections:0,notesCount:0,clampedNotes:0,quizzesCount:0,clampedQuizzes:0,bankCount:0,clampedBank:0,chatRefsCount:0,clampedChatRefs:0}
+    if(impact.changed){
+      if(!interactive)return {ok:false,needsConfirm:true,oldCount,newCount,impact}
+      const ok=await confirmPageCountChangeModal(label,oldCount,newCount,impact)
+      if(!ok)return {ok:false,cancelled:true,oldCount,newCount,impact}
+    }
+    if(newCount===oldCount){
+      for(let idx=0;idx<newCount;idx++){
+        const oldPg=oldPages[idx]
+        if(oldPg?.edited){
+          next.pages[idx].text=oldPg.text
+          next.pages[idx].edited=true
+          next.pages[idx].scan=false
+        }
+      }
+    }
+    await file(r,d,'put',next.blob)
+    const oldExt=d.ext
+    d.origExt=next.origExt||d.origExt||oldExt
+    d.ext=next.ext
+    d.convertedFromOffice=!!next.convertedFromOffice
+    d.visual=next.ext==='pdf'||!!next.pages[0]?.scan
+    d.pages=next.pages
+    if(next.digest)d.digest=next.digest
+    if(next.pageMeta?.toc?.length>=2)d.toc=next.pageMeta.toc
+    else delete d.toc
+    delete d.missing
+    delete d.hasEmbeddedImages
+    delete d._officeV67
+    delete d.officeConvertError
+    delete d.officeConvertEngine
+    delete d.officeConvertAttempted
+    delete d.officePageCountMismatch
+    if(L.clampDocPageRefs)L.clampDocPageRefs(s,treeNodes,d.id,newCount)
+    else if(s.doc===d.id&&s.i>=newCount)s.i=Math.max(0,newCount-1)
+    evictDocPdfProxy(r,d)
+    if(typeof markDocPagesDirty==='function')markDocPagesDirty(d)
+    save()
+    refresh(r)
+    render()
+    return {ok:true,oldCount,newCount,impact}
+  }
+  async function upgradeOfficeDocToPdf(r,d,{interactive=false,noCache=false}={}){
+    if(local||!d||!OFFICE_CONVERT_EXTS.includes(d.ext)||d.missing||d.convertedFromOffice)return {ok:false,error:'当前资料无需转换'}
     const key=r.id+':'+d.id
-    if(upgradingOfficeDocs.has(key))return false
+    if(upgradingOfficeDocs.has(key))return {ok:false,error:'正在转换中'}
     upgradingOfficeDocs.add(key)
     try{
-      const st=await getOfficeEngineStatus()
-      if(!st.available)return false
-      if(st.engine==='builtin-electron'&&d.ext==='ppt')return false
+      const st=await getOfficeEngineStatus(interactive)
+      if(!engineSupportsOfficeExt(st,d.ext)){
+        const msg=['ppt','pps'].includes(d.ext)
+          ?'当前未检测到支持旧版 .'+d.ext+' 的转换引擎（请安装 Microsoft Office / WPS 或免费开源 LibreOffice，或先导出 PDF 后使用「替换原文件」）'
+          :'当前引擎暂不支持该格式自动转 PDF'
+        d.officeConvertError=msg
+        d.officeConvertEngine=st?.engine||'none'
+        d.officeConvertAt=Date.now()
+        save()
+        return {ok:false,error:msg,engine:d.officeConvertEngine,code:'NO_OFFICE_ENGINE'}
+      }
       const blob=await file(r,d)
-      if(!blob)return false
+      if(!blob)return {ok:false,error:'找不到原文件副本'}
       const rawBytes=new Uint8Array(await blob.arrayBuffer())
-      const conv=await convertOfficeToPdfClient(rawBytes,d.ext)
-      if(!conv)return false
+      const conv=await convertOfficeToPdfClient(rawBytes,d.ext,{noCache:interactive||noCache})
+      if(!conv?.ok){
+        d.officeConvertError=conv?.error||'转换失败'
+        d.officeConvertEngine=conv?.failedEngine||st.engine||'none'
+        d.officeConvertAttempted=Array.isArray(conv?.attempted)?conv.attempted:[]
+        d.officeConvertAt=Date.now()
+        save()
+        return {ok:false,error:d.officeConvertError,engine:d.officeConvertEngine,code:conv?.code||'CONVERT_FAILED'}
+      }
       const pdfBlob=new Blob([conv.pdfBytes],{type:'application/pdf'})
       const pageMeta={}
       const pages=await parsePDF(conv.pdfBytes.slice(),()=>{},pageMeta)
-      if(!pages.length)return false
+      if(!pages.length){
+        d.officeConvertError='生成的 PDF 未读到有效页面'
+        d.officeConvertEngine=conv.engine||st.engine||'none'
+        d.officeConvertAt=Date.now()
+        save()
+        return {ok:false,error:d.officeConvertError,engine:d.officeConvertEngine}
+      }
       if(conv.engine==='builtin-electron')await mergeOfficeXmlTextIntoPdfPages(pages,rawBytes,d.ext)
-      const oldExt=d.ext
-      d.origExt=d.origExt||oldExt
-      d.ext='pdf'
-      d.convertedFromOffice=true
-      d.visual=true
-      d.pages=pages
-      if(pageMeta.toc?.length>=2)d.toc=pageMeta.toc
-      delete d.hasEmbeddedImages
-      await file(r,d,'put',pdfBlob)
-      evictDocPdfProxy(r,d)
-      if(typeof markDocPagesDirty==='function')markDocPagesDirty(d)
-      if(r.study.i>=pages.length)r.study.i=0
+      const res=await applyDocSourceUpdate(r,d,{
+        ext:'pdf',
+        blob:pdfBlob,
+        pages,
+        pageMeta,
+        convertedFromOffice:true,
+        origExt:d.origExt||d.ext
+      },{interactive,label:'重新生成原页'})
+      if(res.needsConfirm){
+        d.officePageCountMismatch={oldCount:res.oldCount,newCount:res.newCount}
+        save()
+        refresh(r)
+        return res
+      }
+      return {...res,engine:conv.engine}
+    }catch(err){
+      const msg=String(err?.message||'转换异常').slice(0,220)
+      d.officeConvertError=msg
+      d.officeConvertAt=Date.now()
       save()
-      refresh(r)
-      return true
-    }catch{return false}
-    finally{upgradingOfficeDocs.delete(key)}
+      return {ok:false,error:msg}
+    }finally{upgradingOfficeDocs.delete(key)}
+  }
+  async function batchUpgradeOfficeDocs(r,targetDocs=[]){
+    const list=(targetDocs||[]).filter(isUnconvertedOfficeDoc)
+    if(!list.length)return {ok:0,failed:0,skipped:0}
+    const u=ui(r)
+    let okCnt=0, failCnt=0, skipCnt=0, firstErr=''
+    try{
+      for(let idx=0;idx<list.length;idx++){
+        if(!nodes.includes(r))break
+        const docItem=list[idx]
+        u.importing=`正在恢复原页 ${idx+1} / ${list.length} · ${docItem.name}`
+        if(current(r)&&$('.studyStatus'))$('.studyStatus').textContent=u.importing
+        syncGlobalProgress(r)
+        const res=await upgradeOfficeDocToPdf(r,docItem,{interactive:true,noCache:true})
+        if(res?.ok)okCnt++
+        else if(res?.cancelled)skipCnt++
+        else{failCnt++;if(!firstErr)firstErr=docItem.name+'：'+(res?.error||'失败')}
+      }
+    }finally{
+      u.importing=''
+      syncGlobalProgress(r)
+    }
+    refresh(r);render()
+    const summary=`原页恢复完成：成功 ${okCnt} 份`+(failCnt?`，失败 ${failCnt} 份`:'')+(skipCnt?`，跳过 ${skipCnt} 份`:'')
+    notice(summary+(firstErr?'（'+F.cut(firstErr,80)+'）':''))
+    return {ok:okCnt,failed:failCnt,skipped:skipCnt,firstErr}
+  }
+  async function replaceDocWithBytes(r,d,bytes,fileName,mimeType=''){
+    const s=r?.study
+    if(!s||!d||!bytes?.length)return {ok:false,error:'所选文件为空'}
+    const ext=String(fileName||'').split('.').pop().toLowerCase()
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')
+    const pageMeta={}
+    let effectiveExt=ext
+    let storeBlob=new Blob([bytes],{type:mimeType||(ext==='pdf'?'application/pdf':'application/octet-stream')})
+    let pages=null
+    let convertedFromOffice=false
+    if(OFFICE_CONVERT_EXTS.includes(ext)){
+      const st=await getOfficeEngineStatus(true)
+      if(engineSupportsOfficeExt(st,ext)){
+        const conv=await convertOfficeToPdfClient(bytes,ext,{noCache:true})
+        if(conv?.ok){
+          const parsed=await parsePDF(conv.pdfBytes.slice(),()=>{},pageMeta)
+          if(parsed.length){
+            if(conv.engine==='builtin-electron')await mergeOfficeXmlTextIntoPdfPages(parsed,bytes,ext)
+            pages=parsed
+            effectiveExt='pdf'
+            storeBlob=new Blob([conv.pdfBytes],{type:'application/pdf'})
+            convertedFromOffice=true
+          }
+        }
+      }
+    }
+    if(!pages){
+      pages=await readPages(bytes,ext,()=>{},storeBlob,pageMeta)
+    }
+    if(!pages?.length)throw Error('未从新文件读到正文页面')
+    const res=await applyDocSourceUpdate(r,d,{
+      ext:effectiveExt,
+      blob:storeBlob,
+      pages,
+      pageMeta,
+      convertedFromOffice,
+      origExt:d.origExt||d.ext,
+      digest
+    },{interactive:true,label:'替换原文件'})
+    if(res?.ok){
+      notice(`已为《${F.cut(d.name,24)}》更新原页（${res.newCount} 页），已有大纲、讲解与练习均已保留`)
+    }
+    return res
+  }
+  function replaceDocSourceFile(r,d){
+    if(!r||!d)return
+    const inp=el('input')
+    inp.type='file'
+    inp.accept='.pdf,.ppt,.pptx,.pptm,.pps,.ppsx,.doc,.docx,.docm,.odt,.odp,.rtf,.md,.txt'
+    inp.hidden=true
+    inp.onchange=safe(async()=>{
+      const picked=inp.files?.[0]
+      inp.remove()
+      if(!picked)return
+      const u=ui(r)
+      u.importing='正在替换原文件 '+picked.name+'…'
+      if(current(r)&&$('.studyStatus'))$('.studyStatus').textContent=u.importing
+      syncGlobalProgress(r)
+      try{
+        const bytes=new Uint8Array(await picked.arrayBuffer())
+        await replaceDocWithBytes(r,d,bytes,picked.name,picked.type)
+      }finally{
+        u.importing=''
+        syncGlobalProgress(r)
+      }
+    })
+    document.body.append(inp)
+    inp.click()
   }
   async function segmentMarkdownDocWithLLM(r,d,signal=null){
     if(local||!d||!['md','markdown'].includes(d.ext)||d._mdLogical||!L.needsLLMMarkdownSegmentation||!L.markdownSegmentPrompt||!L.applyMarkdownLogicalPlan)return false
@@ -2287,8 +2524,14 @@ const Study=(()=>{
         const p=await book.getPage(i+1)
         const items=(await p.getTextContent()).items
         const viewport=p.getViewport({scale:1})
-        const page=L.pdfPage(items,viewport,titles.get(i)||'')
         const ops=await p.getOperatorList()
+        const fontNames={}
+        for(const it of items){
+          const fn=it?.fontName
+          if(!fn||fn in fontNames)continue
+          try{const fObj=p.commonObjs?.get?.(fn);fontNames[fn]=fObj?.name||''}catch{fontNames[fn]=''}
+        }
+        const page=L.pdfPage(items,viewport,titles.get(i)||'',fontNames)
         if(page.scan&&!ops.fnArray.length){page.scan=false;page.blank=true}
         pageVisuals.push(page.blank?null:L.analyzePageVisuals(ops,OPS,p.view,viewport))
         pageTextBoxes.push(page.blank?[]:(L.extractPageTextBoxes?L.extractPageTextBoxes(items,viewport):[]))
@@ -2368,19 +2611,43 @@ const Study=(()=>{
       const ext=f.name.split('.').pop().toLowerCase()
       if(['md','markdown','docx','doc'].includes(ext))richTextStems.add(stemKeyOf(f.name,f._relPath||f.webkitRelativePath||''))
     }
-    let addedMainDoc=false,addedCount=0,firstBatchDoc=null,dupCount=0,exportSkipCount=0
+    let addedMainDoc=false,addedCount=0,firstBatchDoc=null,dupCount=0,exportSkipCount=0,officeFallbackCount=0
     const errors=[]
     u.bulkImporting=true
-    // Pre-fire native Office -> PDF conversions in parallel (up to 4 LibreOffice/COM workers) so multi-PPT/DOC imports run fast!
+    // Pre-fire native Office -> PDF conversions with bounded concurrency (2 for LibreOffice OOXML, 1 for COM/legacy .ppt/builtin)
     const officePreConverted=new Map()
     const officeFilesToPreConvert=!local?orderedFiles.filter(f=>!f._preConvertedPdf&&OFFICE_CONVERT_EXTS.includes(f.name.split('.').pop().toLowerCase())):[]
     let officeEngInfo=null
     if(officeFilesToPreConvert.length){
-      officeEngInfo=await getOfficeEngineStatus()
-      if(officeEngInfo.available&&officeFilesToPreConvert.length>1){
-        for(const ofile of officeFilesToPreConvert){
-          const oext=ofile.name.split('.').pop().toLowerCase()
-          officePreConverted.set(ofile,ofile.arrayBuffer().then(ab=>convertOfficeToPdfClient(new Uint8Array(ab),oext)).catch(e=>e?.code==='ENCRYPTED_FILE'?{encryptedError:e.message}:null))
+      officeEngInfo=await getOfficeEngineStatus(true)
+      const eligiblePreConvert=officeFilesToPreConvert.filter(of=>engineSupportsOfficeExt(officeEngInfo,of.name.split('.').pop().toLowerCase()))
+      if(eligiblePreConvert.length>1){
+        const hasLegacyOrCom=officeEngInfo.engine!=='libreoffice'||eligiblePreConvert.some(of=>['ppt','pps','doc','rtf'].includes(of.name.split('.').pop().toLowerCase()))
+        const prePoolLimit=hasLegacyOrCom?1:2
+        const resolvers=new Map()
+        for(const ofile of eligiblePreConvert){
+          let resolveFn
+          const p=new Promise(ok=>{resolveFn=ok})
+          officePreConverted.set(ofile,p)
+          resolvers.set(ofile,resolveFn)
+        }
+        let preIdx=0
+        const runPreWorker=async()=>{
+          while(preIdx<eligiblePreConvert.length){
+            const ofile=eligiblePreConvert[preIdx++]
+            const oext=ofile.name.split('.').pop().toLowerCase()
+            const done=resolvers.get(ofile)
+            try{
+              const ab=await ofile.arrayBuffer()
+              const res=await convertOfficeToPdfClient(new Uint8Array(ab),oext)
+              done?.(res)
+            }catch(e){
+              done?.(e?.code==='ENCRYPTED_FILE'?{encryptedError:e.message}:{ok:false,error:String(e?.message||'转换失败').slice(0,220),code:e?.code||'CONVERT_FAILED',failedEngine:officeEngInfo.engine||''})
+            }
+          }
+        }
+        for(let w=0;w<Math.min(prePoolLimit,eligiblePreConvert.length);w++){
+          runPreWorker().catch(()=>{})
         }
       }
     }
@@ -2427,6 +2694,7 @@ const Study=(()=>{
           // Wrap imported bytes into a self-contained Blob so Windows temp-folder/archive drag-drops never break with NotReadableError!
           const fallbackMime=f.type||(ext==='pdf'?'application/pdf':'application/octet-stream')
           let effectiveExt=ext, storeBlob=new Blob([bytes],{type:fallbackMime}), pages=null, convertedFromOffice=false
+          let officeConvertError='', officeConvertEngine='', officeConvertAttempted=[]
           const origExtForMeta=f._origExt||ext
           if(f._preConvertedPdf){
             const pdfBlob=new Blob([bytes],{type:'application/pdf'})
@@ -2436,30 +2704,47 @@ const Study=(()=>{
               storeBlob=pdfBlob
               convertedFromOffice=true
             }
-          }else if(OFFICE_CONVERT_EXTS.includes(ext)&&officeEngInfo?.available){
-            report('原生排版转换中…')
-            const conv=officePreConverted.has(f)?(await officePreConverted.get(f)):(await convertOfficeToPdfClient(bytes,ext))
-            if(conv?.encryptedError)throw Error(conv.encryptedError)
-            if(conv?.pdfBytes){
-              try{
-                const pdfBlob=new Blob([conv.pdfBytes],{type:'application/pdf'})
-                const parsedPdf=await parsePDF(conv.pdfBytes.slice(),report,pageMeta)
-                if(parsedPdf.length){
-                  if(conv.engine==='builtin-electron')await mergeOfficeXmlTextIntoPdfPages(parsedPdf,bytes,ext)
-                  pages=parsedPdf
-                  effectiveExt='pdf'
-                  storeBlob=pdfBlob
-                  convertedFromOffice=true
+          }else if(OFFICE_CONVERT_EXTS.includes(ext)){
+            if(engineSupportsOfficeExt(officeEngInfo,ext)){
+              report('原生排版转换中…')
+              const conv=officePreConverted.has(f)?(await officePreConverted.get(f)):(await convertOfficeToPdfClient(bytes,ext))
+              if(conv?.encryptedError)throw Error(conv.encryptedError)
+              if(conv?.ok&&conv.pdfBytes){
+                try{
+                  const pdfBlob=new Blob([conv.pdfBytes],{type:'application/pdf'})
+                  const parsedPdf=await parsePDF(conv.pdfBytes.slice(),report,pageMeta)
+                  if(parsedPdf.length){
+                    if(conv.engine==='builtin-electron')await mergeOfficeXmlTextIntoPdfPages(parsedPdf,bytes,ext)
+                    pages=parsedPdf
+                    effectiveExt='pdf'
+                    storeBlob=pdfBlob
+                    convertedFromOffice=true
+                  }else{
+                    officeConvertError='生成的 PDF 未读到有效页面'
+                    officeConvertEngine=conv.engine||officeEngInfo?.engine||'none'
+                  }
+                }catch(pdfErr){
+                  if(/加密|密码|PasswordException/i.test(String(pdfErr?.message||pdfErr?.name||'')))throw pdfErr
+                  officeConvertError=String(pdfErr?.message||'解析转换后 PDF 失败').slice(0,220)
+                  officeConvertEngine=conv.engine||officeEngInfo?.engine||'none'
+                  recordRenderDiag('office-pdf-parse-fallback',String(pdfErr?.message||'parse-failed').slice(0,80),ext)
+                  console.warn('[ForkLearn import] converted PDF parse failed, falling back to native Office parser:',pdfErr?.message||pdfErr)
                 }
-              }catch(pdfErr){
-                if(/加密|密码|PasswordException/i.test(String(pdfErr?.message||pdfErr?.name||'')))throw pdfErr
-                recordRenderDiag('office-pdf-parse-fallback',String(pdfErr?.message||'parse-failed').slice(0,80),ext)
-                console.warn('[ForkLearn import] converted PDF parse failed, falling back to native Office parser:',pdfErr?.message||pdfErr)
+              }else if(conv){
+                officeConvertError=String(conv.error||'转换未生成有效 PDF').slice(0,240)
+                officeConvertEngine=String(conv.failedEngine||officeEngInfo?.engine||'none')
+                officeConvertAttempted=Array.isArray(conv.attempted)?conv.attempted:[]
               }
+            }else if(!local){
+              officeConvertError=['ppt','pps'].includes(ext)
+                ?'当前未检测到支持旧版 .'+ext+' 的转换引擎（需安装 Microsoft Office / WPS 或 LibreOffice）'
+                :'当前未检测到可用的 Office 转 PDF 引擎'
+              officeConvertEngine=String(officeEngInfo?.engine||'none')
             }
           }
           if(!pages){
             pages=await readPages(bytes,ext,report,f,pageMeta)
+            if(OFFICE_CONVERT_EXTS.includes(ext)&&!local&&!convertedFromOffice&&officeConvertError)officeFallbackCount++
           }
           if(!pages.length)throw Error('未读到正文，建议检查文件格式或转成 PDF')
           if(['md','markdown','docx','doc'].includes(ext)){
@@ -2478,7 +2763,7 @@ const Study=(()=>{
           const cleanName=L.repairMojibakeFilename?L.repairMojibakeFilename(f.name):f.name
           // Pass original ext + relative path hint so converted .ppt/.pptx still classifies as 课件 and .doc/.docx as 讲义/作业!
           const guess=L.guessDocType(cleanName,origExtForMeta,pages,relPath)
-          const d={id:uid(),digest,name:cleanName,...(relPath?{relPath}:{}),type:guess.type,typeBy:'guess',typeReason:guess.reason,ext:effectiveExt,...(convertedFromOffice?{origExt:origExtForMeta,convertedFromOffice:true}:{}),pages,visual:effectiveExt==='pdf'||!!pages[0].scan,hasEmbeddedImages:!convertedFromOffice&&pages.some(p=>p.images?.length>0),...(!convertedFromOffice&&['doc','docx','ppt','pptx'].includes(ext)?{_officeV67:true}:{}),...(pageMeta.toc?.length>=2?{toc:pageMeta.toc}:{})}
+          const d={id:uid(),digest,name:cleanName,...(relPath?{relPath}:{}),type:guess.type,typeBy:'guess',typeReason:guess.reason,ext:effectiveExt,...(convertedFromOffice?{origExt:origExtForMeta,convertedFromOffice:true}:{}),...(officeConvertError&&!convertedFromOffice?{officeConvertError,officeConvertEngine,officeConvertAt:Date.now(),...(officeConvertAttempted.length?{officeConvertAttempted}:{})}:{}),pages,visual:effectiveExt==='pdf'||!!pages[0].scan,hasEmbeddedImages:!convertedFromOffice&&pages.some(p=>p.images?.length>0),...(!convertedFromOffice&&['doc','docx','ppt','pptx'].includes(ext)?{_officeV67:true}:{}),...(pageMeta.toc?.length>=2?{toc:pageMeta.toc}:{})}
           ensureDocScanMeta(s,d)
           if(!nodes.includes(r))break
           await file(r,d,'put',storeBlob)
@@ -2518,6 +2803,7 @@ const Study=(()=>{
     const skipSummary=[
       dupCount?('自动合并 '+dupCount+' 份重复文件'):'',
       exportSkipCount?('略过 '+exportSkipCount+' 份同名导图附件'):'',
+      officeFallbackCount?(officeFallbackCount+' 份 Office 课件暂以文本模式显示，可在资料库或阅读栏重试/替换 PDF'):'',
       unsupportedFiles.length?('跳过 '+unsupportedFiles.length+' 个暂不支持的文件：'+unsupportedFiles.slice(0,3).join('、')+(unsupportedFiles.length>3?' 等':'')):''
     ].filter(Boolean).join('；')
     if(errors.length)notice(errors.join(' / '))
@@ -2529,6 +2815,8 @@ const Study=(()=>{
       notice('已导入 '+s.docs.length+' 份资料'+(skipSummary?'（'+skipSummary+'）':'')+'，请点「生成大纲」由 AI 按内容排好课程顺序后开始学习',()=>{startOutline(r)})
       const act=document.querySelector('#toast .toastAct')
       if(act)act.textContent='生成大纲'
+    }else if(officeFallbackCount){
+      notice(officeFallbackCount+' 份 Office 课件未生成原页，暂以文本模式显示；可在阅读栏或资料库重试转换或替换为导出的 PDF。')
     }
   })
   let activeRasters=0, activeLowRasters=0
@@ -3860,13 +4148,26 @@ const Study=(()=>{
 
     if(u.library){
       b.append(row(el('h3','','课程资料库'),hint('课本、课件与讲义共享同一份课程大纲；往年题、作业与重点自动作为关联参考。')))
+      const unconvertedLegacy=!local?s.docs.filter(isUnconvertedOfficeDoc):[]
+      if(unconvertedLegacy.length){
+        const libBar=box('officeUpgradeBar isLibraryBanner isError')
+        libBar.append(el('span','officeUpgradeText',`${unconvertedLegacy.length} 份 Office 课件当前仅显示文本（未生成原页）`))
+        const libActs=box('officeUpgradeActs')
+        libActs.append(btn(`批量恢复原页 (${unconvertedLegacy.length})`,()=>batchUpgradeOfficeDocs(r,unconvertedLegacy),'chipBtn accent'))
+        libBar.append(libActs)
+        b.append(libBar)
+      }
       for(const item of s.docs){
         const role=mainTypes.includes(item.type)?(item.organized?'已纳入大纲':'待纳入大纲'):'关联参考资料'
         const st=item.generated?'AI 搜集':item.pages.some(pg=>pg.scan)?'后台识别中':''
+        const isUnconv=!local&&isUnconvertedOfficeDoc(item)
+        const nameRow=row(btn(item.name,()=>{u.library=false;go(r,{doc:item.id,i:item===d?s.i:0})},'sourceLink'),
+          ...(isUnconv?[el('span','scanBadge isTextFallback','仅文本')]:[]),
+          hint(item.pages.length+' 页 · '+role))
         const card=box('studyCard libraryCard',
-          row(btn(item.name,()=>{u.library=false;go(r,{doc:item.id,i:item===d?s.i:0})},'sourceLink'),
-            hint(item.pages.length+' 页 · '+role)),
+          nameRow,
           row(typeChip(r,item),...(st?[hint(st)]:[]),
+            ...(isUnconv?[btn('重试原页',async()=>{const res=await upgradeOfficeDocToPdf(r,item,{interactive:true,noCache:true});if(!res?.ok&&!res?.cancelled)notice(res?.error||'转换失败')},'border')]:[]),
             btn('设置',()=>manage(r,item),'border')))
         b.append(card)
       }
@@ -3878,30 +4179,79 @@ const Study=(()=>{
       b.append(box('studyCard',row(hint('新资料尚未合入大纲'),btn('更新大纲',()=>openOutlinePrefsModal(r),'accent'))))
     }
     if(d.missing&&(d.visual||d.pages.some(pg=>pg.images?.length)))b.append(hint('当前仅显示文本缓存，重新导入同名原文件即可恢复高清原页。'))
-    if(!local&&['doc','docx','ppt','pptx'].includes(d.ext)&&!d.missing&&!d.convertedFromOffice){
+    if(!local&&isUnconvertedOfficeDoc(d)){
       const engBar=box('officeUpgradeBar')
-      engBar.hidden=true
-      b.append(engBar)
-      getOfficeEngineStatus().then(st=>{
+      const renderUpgradeBar=(st)=>{
         if(!engBar.isConnected)return
-        const needExternalForLegacyPpt=st.engine==='builtin-electron'&&d.ext==='ppt'
-        if(st.available&&!needExternalForLegacyPpt){
-          upgradeOfficeDocToPdf(r,d).catch(()=>{})
+        const supports=engineSupportsOfficeExt(st,d.ext)
+        const allUnconv=s.docs.filter(isUnconvertedOfficeDoc)
+        const mismatch=d.officePageCountMismatch
+        const engName=formatOfficeEngineName(d.officeConvertEngine||st?.engine)
+        const isErr=Boolean(d.officeConvertError||!supports||mismatch)
+        engBar.classList.toggle('isError',isErr)
+        const textEl=el('span','officeUpgradeText','')
+        const actsEl=box('officeUpgradeActs')
+        const replaceBtn=btn('替换原文件 (PDF)',()=>replaceDocSourceFile(r,d),'chipBtn')
+        const retryBtn=btn(mismatch?'确认应用原页':'重新转换原页',async()=>{
+          retryBtn.disabled=true;retryBtn.textContent='转换中…'
+          try{
+            const res=await upgradeOfficeDocToPdf(r,d,{interactive:true,noCache:true})
+            if(res?.ok)notice(`已恢复原页（${res.newCount} 页）`)
+            else if(!res?.cancelled){
+              notice(res?.error||'转换未完成')
+              renderUpgradeBar(await getOfficeEngineStatus(true))
+            }
+          }finally{
+            if(retryBtn.isConnected){retryBtn.disabled=false;retryBtn.textContent=mismatch?'确认应用原页':'重新转换原页'}
+          }
+        },'chipBtn accent')
+        if(mismatch){
+          textEl.textContent=`已生成新原页，但页数从 ${mismatch.oldCount} 页变为 ${mismatch.newCount} 页；请确认后应用并核对页码引用。`
+          actsEl.append(retryBtn,replaceBtn)
+        }else if(supports){
+          if(d.officeConvertError){
+            textEl.textContent=`原页转换失败（${engName}）：${F.cut(d.officeConvertError,120)}`
+          }else{
+            textEl.textContent=`当前仅显示文本；检测到可用引擎（${st.label||engName}），可恢复原版排版与公式。`
+          }
+          actsEl.append(retryBtn)
+          if(allUnconv.length>1){
+            actsEl.append(btn(`批量恢复 (${allUnconv.length})`,()=>batchUpgradeOfficeDocs(r,allUnconv),'chipBtn'))
+          }
+          actsEl.append(replaceBtn)
         }else{
-          engBar.hidden=false
-          const installBtn=btn(st.canAutoInstall?'一键安装 LibreOffice':'获取 LibreOffice',async()=>{
-            if(!st.canAutoInstall){window.open(st.downloadUrl||'https://www.libreoffice.org/download/download-libreoffice/','_blank');return}
+          const isLegacyPpt=['ppt','pps'].includes(d.ext)
+          textEl.textContent=isLegacyPpt
+            ?`旧版二进制 .${d.ext} 当前仅显示文本（${d.officeConvertError?F.cut(d.officeConvertError,100):'未检测到 Office / WPS 或 LibreOffice'}）；可安装 LibreOffice 或用 PowerPoint 导出 PDF 后替换。`
+            :`当前为离线文本预览（${d.officeConvertError?F.cut(d.officeConvertError,100):'未检测到外部转换引擎'}），安装 LibreOffice 可还原排版。`
+          const installBtn=btn(st?.canAutoInstall?'一键安装 LibreOffice':'获取 LibreOffice',async()=>{
+            if(!st?.canAutoInstall){window.open(st?.downloadUrl||'https://www.libreoffice.org/download/download-libreoffice/','_blank');return}
             installBtn.disabled=true;installBtn.textContent='安装中…'
             try{
               const res=await fetch('/api/office-engine/install',{method:'POST',headers:{'X-ForkLearn-Agent':'api'}})
               const j=await res.json()
               if(!res.ok||!j.ok)throw Error(j.error||'安装失败')
-              officeEngineStatusCache=j
+              officeEngineStatusCache=j;officeEngineStatusAt=Date.now()
               notice('LibreOffice 已就绪，正在转为原版排版…')
-              await upgradeOfficeDocToPdf(r,d)
+              await upgradeOfficeDocToPdf(r,d,{interactive:true,noCache:true})
             }catch(err){notice(err.message||'安装未完成');installBtn.disabled=false;installBtn.textContent='重试安装'}
           },'chipBtn accent')
-          engBar.replaceChildren(el('span','',needExternalForLegacyPpt?'旧版二进制 .ppt 建议另存为 .pptx（内置免装渲染）或安装开源 LibreOffice':'当前为离线预览，安装开源 LibreOffice 可与 Word/PPT 100% 一致'),installBtn)
+          actsEl.append(installBtn,retryBtn,replaceBtn)
+        }
+        engBar.replaceChildren(textEl,actsEl)
+        engBar.hidden=false
+      }
+      renderUpgradeBar(officeEngineStatusCache||{available:false,engine:'none'})
+      b.append(engBar)
+      getOfficeEngineStatus().then(st=>{
+        if(!engBar.isConnected)return
+        renderUpgradeBar(st)
+        const docKey=r.id+':'+d.id
+        if(engineSupportsOfficeExt(st,d.ext)&&!d.officeConvertError&&!d.officePageCountMismatch&&!autoTriedOfficeDocs.has(docKey)){
+          autoTriedOfficeDocs.add(docKey)
+          upgradeOfficeDocToPdf(r,d,{interactive:false}).then(res=>{
+            if(!res?.ok&&engBar.isConnected)renderUpgradeBar(officeEngineStatusCache||st)
+          }).catch(()=>{})
         }
       })
     }
@@ -4815,6 +5165,22 @@ const Study=(()=>{
       file(r,d,'delete').catch(()=>notice('资料副本清理失败'))
     },true),'danger')
     const tools=row(remove)
+    const isUnconv=!local&&isUnconvertedOfficeDoc(d)
+    const diagHints=[]
+    if(isUnconv){
+      const errDetail=d.officeConvertError
+        ?`原页转换失败（${formatOfficeEngineName(d.officeConvertEngine)}）：${d.officeConvertError}`
+        :'当前仅显示提取的文字，尚未生成原始幻灯片/页面预览。'
+      diagHints.push(box('officeUpgradeBar isError',el('span','officeUpgradeText',errDetail)))
+      tools.append(btn('重新转换原页',()=>{
+        dialog.close()
+        upgradeOfficeDocToPdf(r,d,{interactive:true,noCache:true}).then(res=>{
+          if(res?.ok)notice(`已恢复原页（${res.newCount} 页）`)
+          else if(!res?.cancelled)notice(res?.error||'转换未完成')
+        })
+      },'accent'))
+    }
+    if(!d.generated)tools.append(btn('替换原文件',()=>{dialog.close();replaceDocSourceFile(r,d)}))
     if(d.generated)tools.append(btn('导出讲义',()=>download(d.name+'.md',new Blob([d.pages.map(p=>p.text).join('\n\n')],{type:'text/markdown'}))))
     else if(!d.missing)tools.append(btn('导出原件',safe(async()=>download(d.name,await file(r,d)))))
     if(d.visual&&!d.missing)tools.append(btn('重新本机 OCR',()=>modal('重新识别整份资料文字？',[hint('未手动校对的页面将重新加入后台识别队列，识别期间原图始终正常显示。')],'重新识别',()=>{
@@ -4822,7 +5188,7 @@ const Study=(()=>{
       if(typeof markDocPagesDirty==='function')markDocPagesDirty(d)
       s.paused=false;refresh(r);queue(r)
     })))
-    modal('管理资料',[name,type,hint('课本、课件和讲义用于排定大纲；往年题、作业与老师重点作为关联参考与题库依据。'),tools],'保存',()=>{
+    modal('管理资料',[name,type,hint('课本、课件和讲义用于排定大纲；往年题、作业与老师重点作为关联参考与题库依据。'),...diagHints,...(!d.generated?[hint('使用「替换原文件」可将旧版 .ppt 替换为 PowerPoint 导出的 PDF，保留原有大纲、讲解、习题与笔记。')]:[]),tools],'保存',()=>{
       d.name=name.value.trim()||d.name
       if(type.value!==d.type)setType(r,d,type.value,'user')
       refresh(r)
@@ -11316,6 +11682,36 @@ const Study=(()=>{
 
       const spineSet=new Set(spine.map(d=>d.id))
       const shownDocs=L.sortDocsNaturally(s.docs).filter(d=>activeType==='全部'||(d.type||'资料')===activeType)
+      const unconvertedDocs=!local?s.docs.filter(isUnconvertedOfficeDoc):[]
+      if(unconvertedDocs.length){
+        const libBanner=box('officeUpgradeBar isLibraryBanner isError')
+        const firstErrDoc=unconvertedDocs.find(x=>x.officeConvertError)
+        const bannerText=el('span','officeUpgradeText',`${unconvertedDocs.length} 份 Office 课件当前仅显示文本（未生成原页）`+(firstErrDoc?` · 示例原因（${formatOfficeEngineName(firstErrDoc.officeConvertEngine)}）：${F.cut(firstErrDoc.officeConvertError,80)}`:''))
+        const bannerActs=box('officeUpgradeActs')
+        const batchBtn=btn(`批量重新生成原页 (${unconvertedDocs.length})`,()=>batchUpgradeOfficeDocs(r,unconvertedDocs),'chipBtn accent')
+        bannerActs.append(batchBtn)
+        libBanner.append(bannerText,bannerActs)
+        b.append(libBanner)
+        getOfficeEngineStatus().then(st=>{
+          if(!libBanner.isConnected)return
+          const canBatch=unconvertedDocs.filter(x=>engineSupportsOfficeExt(st,x.ext))
+          if(!canBatch.length&&!st?.hasLibreOffice){
+            const instBtn=btn(st?.canAutoInstall?'安装 LibreOffice':'获取 LibreOffice',async()=>{
+              if(!st?.canAutoInstall){window.open(st?.downloadUrl||'https://www.libreoffice.org/download/download-libreoffice/','_blank');return}
+              instBtn.disabled=true;instBtn.textContent='安装中…'
+              try{
+                const res=await fetch('/api/office-engine/install',{method:'POST',headers:{'X-ForkLearn-Agent':'api'}})
+                const j=await res.json()
+                if(!res.ok||!j.ok)throw Error(j.error||'安装失败')
+                officeEngineStatusCache=j;officeEngineStatusAt=Date.now()
+                notice('LibreOffice 已就绪，开始批量恢复原页…')
+                await batchUpgradeOfficeDocs(r,unconvertedDocs)
+              }catch(err){notice(err.message||'安装未完成');instBtn.disabled=false;instBtn.textContent='重试安装'}
+            },'chipBtn')
+            bannerActs.append(instBtn)
+          }
+        })
+      }
       for(const item of shownDocs){
         if(!item.scanPolicy)ensureDocScanMeta(s,item)
         const pol=item.scanPolicy||'digital'
@@ -11323,6 +11719,7 @@ const Study=(()=>{
         const isExcluded=pol==='excluded'
         const isManuallyEnabled=(pol==='vision_ready'||pol==='enabled')&&sInfo.isScanDoc
         const isSpine=spineSet.has(item.id)
+        const isUnconv=!local&&isUnconvertedOfficeDoc(item)
         const roleTag=isExcluded?'未使用':isSpine?'主干':item.type==='往年题'?'真题库':item.type==='作业'?'作业题库':'辅助参考'
         const st=item.generated?'AI 搜集':(!sInfo.isScanDoc&&item.pages.some(pg=>pg.scan)?'后台识别中':'')
         const rowWrap=box('libItemWrap'+(isExcluded?' isScanExcluded':''))
@@ -11335,8 +11732,14 @@ const Study=(()=>{
         if(isExcluded){
           topLine.append(el('span','scanBadge isExcluded',sInfo.kind==='photo'?'拍照版 · 未使用':'扫描版 · 未使用'))
         }
+        if(isUnconv){
+          const badge=el('span','scanBadge isTextFallback','仅文本')
+          badge.title=(item.officeConvertEngine?formatOfficeEngineName(item.officeConvertEngine)+' · ':'')+(item.officeConvertError||'尚未生成原始幻灯片/页面预览')
+          topLine.append(badge)
+        }
         const metaParts=[item.pages.length+' 页',roleTag]
         if(st)metaParts.push(st)
+        if(isUnconv&&item.officeConvertError)metaParts.push(F.cut(item.officeConvertError,42))
         mainCol.append(topLine,el('span','libCompactMeta',metaParts.join(' · ')))
 
         const actsCol=box('libCompactActs')
@@ -11344,6 +11747,13 @@ const Study=(()=>{
           actsCol.append(btn('启用',()=>enableScannedDoc(r,item),'border'))
         }else if(isManuallyEnabled){
           actsCol.append(btn('停用',()=>{item.scanPolicy='excluded';save();refresh(r,1);render()},'linkBtn'))
+        }
+        if(isUnconv){
+          actsCol.append(btn('重试原页',async()=>{
+            const res=await upgradeOfficeDocToPdf(r,item,{interactive:true,noCache:true})
+            if(res?.ok)notice(`已恢复原页（${res.newCount} 页）`)
+            else if(!res?.cancelled)notice(res?.error||'转换未完成')
+          },'border'))
         }
         actsCol.append(typeChip(r,item),btn('管理',()=>manage(r,item),'border'))
         rowEl.append(mainCol,actsCol)

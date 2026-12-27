@@ -1,5 +1,17 @@
 # 更新日志 (Changelog)
 
+## v1.0.15 (2026-12-27)
+
+> **感谢各位小伙伴的反馈和建议！** 本次重点修复 Windows 环境下旧版 `.ppt` 导入后只显示文字、缺少失败原因与重试入口，以及 LibreOffice 转换 PDF 时公式 `Symbol` / `Euclid Symbol` 符号出现私有码位（如 `∈`、`℘`、`∅`、`≠`、`→`、`∪`）的问题，并新增原课程内一键重试与替换为导出 PDF（保留全部讲解、习题与进度）。已安装 `v1.0.0`–`v1.0.14` 的用户将收到约 1.8 MB 增量热更新提示，几秒即可完成升级。
+
+### 修复与新增
+- **升级多引擎发现与自动回退（Windows COM / LibreOffice）**：`findLibreOffice` 新增 Windows 注册表（`UNO\InstallPath`、`App Paths\soffice.exe`）与多盘符（`C:`–`F:`）探测；`detectOfficeEngine` 输出精确能力字段（`canConvertLegacyPpt`、`canConvertLegacyDoc`、`engines`）；Windows 转换旧版 `.ppt`/`.doc` 优先走本机 PowerPoint / Word / WPS COM 并自动回退 LibreOffice，不再在 COM 报错后被 `NO_OFFICE_ENGINE` 覆盖，也不再误用内置引擎处理旧版 `.ppt`。
+- **加固 Windows COM 批量转换稳定性**：为 PowerPoint/Word COM 脚本补充 UTF-8 错误输出、`ExportAsFixedFormat` → `SaveAs` 与 `WithWindow` 兜底、`FinalReleaseComObject` / `GC` 释放、瞬时 RPC 报错自动重试一次与 `400ms` 退出缓冲，降低批量导多份 `.ppt` 时的进程竞态失败。
+- **修复 `Symbol` / `Euclid Symbol` 数学符号兼容**：新增 `decodePdfSymbolPua` 并在 `parsePDF` 传入字体映射，自动将 PDF `ToUnicode` 中的 `U+F020..U+F0FE` 私有码位还原为标准 Unicode（`∈`、`℘`、`∅`、`↔`、`∪`、`≠`、`→`、`ϕ` 等）；macOS LibreOffice `fonts-v3.conf` 补充 `Euclid Symbol`、`MT Extra`、`Euclid Extra` 字体别名。
+- **消除 503 缓存污染 & 原课程内一键恢复 / 替换原文件**：修复单个 `.ppt` 503 误清空全局引擎状态的问题；批量导入改用有界并发池（LibreOffice OOXML 并发 2、旧版 `.ppt`/COM/内置并发 1）避免连接拥塞；阅读栏、资料库与「管理资料」新增醒目失败原因诊断、单份/批量「重新转换原页」与「替换原文件 (PDF)」入口，页数变化前弹窗确认并自动安全收束越界页码引用，完整保留已有大纲、讲解、习题与笔记。
+
+---
+
 ## v1.0.14 (2026-12-26)
 
 > **感谢各位小伙伴的反馈和建议！** 本次彻底修复导入 WPS / PowerPoint 导出的含超大 1-bit `SMask` 公式 PDF 时触发 OOM 闪退的问题，并加固 Windows 端 Office 文档转 PDF 稳定性与脱敏诊断日志。已安装 `v1.0.0`–`v1.0.13` 的用户将收到约 1.8 MB 增量热更新提示，几秒即可完成升级。

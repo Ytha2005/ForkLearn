@@ -58,7 +58,7 @@ export function decodeSymbolFontChar(fontName = '', code = 0, { forSvg = false }
   if (/wingding/.test(fn)) {
     return WINGDINGS_MAP[c] || (c >= 0x20 && c <= 0x7E ? String.fromCharCode(c) : '')
   }
-  if (/mt\s*extra/.test(fn)) {
+  if (/mt\s*extra|euclid\s*extra/.test(fn)) {
     const m = MT_EXTRA_MAP[c]
     if (m === OVERBAR_MARK) return forSvg ? '¯' : OVERBAR_MARK
     if (m) return m
@@ -70,6 +70,33 @@ export function decodeSymbolFontChar(fontName = '', code = 0, { forSvg = false }
   }
   if (c >= 0x20 && c <= 0xFFFE) return String.fromCharCode(c)
   return ''
+}
+
+// Decode Microsoft Symbol / Euclid Symbol / OpenSymbol / Wingdings / MT Extra PUA codepoints
+// (U+F020..U+F0FE, U+F8E5) inside extracted PDF text runs into clean searchable Unicode.
+export function decodePdfSymbolPua(str = '', fontName = '') {
+  const s = String(str || '')
+  if (!s || !/[\uF020-\uF0FE\uF8E5]/.test(s)) return s
+  const fn = String(fontName || '').toLowerCase()
+  const isWingdings = /wingding/.test(fn)
+  const isExtra = /mt\s*extra|euclid\s*extra/.test(fn)
+  const isSymbol = /symbol/.test(fn)
+  return s.replace(/\uF8E5/g, '¯').replace(/[\uF020-\uF0FE]/g, ch => {
+    const code = ch.charCodeAt(0) - 0xF000
+    let mapped = ''
+    if (isWingdings) {
+      mapped = WINGDINGS_MAP[code] || SYMBOL_MAP[code] || ''
+    } else if (isExtra) {
+      mapped = MT_EXTRA_MAP[code] || SYMBOL_MAP[code] || ''
+    } else if (isSymbol) {
+      mapped = SYMBOL_MAP[code] || ''
+    } else {
+      if (code === 0x6C || code === 0x9F) return '•'
+      mapped = SYMBOL_MAP[code] || ''
+    }
+    if (mapped === OVERBAR_MARK) return '¯'
+    return mapped || ch
+  })
 }
 
 // Convert inline OVERBAR_MARK sequences (e.g. `\uE001A\uE001C+\uE001A\uE001B`) into clean LaTeX (`$\overline{A}\overline{C}+\overline{A}\overline{B}$`)

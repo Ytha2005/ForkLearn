@@ -2,8 +2,8 @@ import {organizePages,sortDocsNaturally,naturalChapterOrderKey,cleanChapterGroup
 export * from './material.mjs'
 export {mathRule,diagramRule,quizDiagramRule,wrapBareLatex,figureRule,styleRule} from './math.mjs'
 import {unzipSync,strFromU8} from 'fflate'
-import {decodeSymbolFontChar,normalizeOfficeSymbols,parseMTEFToLatex,metafileToSvg,extractMetafileBlipSvg,extractDibBlipBmp} from './office-media.mjs'
-export {decodeSymbolFontChar,normalizeOfficeSymbols,parseMTEFToLatex,metafileToSvg} from './office-media.mjs'
+import {decodeSymbolFontChar,decodePdfSymbolPua,normalizeOfficeSymbols,parseMTEFToLatex,metafileToSvg,extractMetafileBlipSvg,extractDibBlipBmp} from './office-media.mjs'
+export {decodeSymbolFontChar,decodePdfSymbolPua,normalizeOfficeSymbols,parseMTEFToLatex,metafileToSvg} from './office-media.mjs'
 const uid=()=>crypto.randomUUID()
 const SHORTCODE_EMOJI_MAP={
   zero:'0️⃣',one:'1️⃣',two:'2️⃣',three:'3️⃣',four:'4️⃣',five:'5️⃣',six:'6️⃣',seven:'7️⃣',eight:'8️⃣',nine:'9️⃣',keycap_ten:'🔟',
@@ -7723,3 +7723,142 @@ export function parseMultimodalTranscript(rawText='',pageIndices=[]){
   }
   return out
 }
+
+export function inspectDocPageRefImpact(study,treeNodes,docId,oldCount,newCount){
+  const safeOld=Math.max(0,Number(oldCount)||0)
+  const safeNew=Math.max(0,Number(newCount)||0)
+  const maxIdx=Math.max(0,safeNew-1)
+  const changed=safeOld!==safeNew
+  const shrunk=safeNew<safeOld
+  const out={
+    oldCount:safeOld,
+    newCount:safeNew,
+    changed,
+    shrunk,
+    sectionsCount:0,clampedSections:0,
+    notesCount:0,clampedNotes:0,
+    quizzesCount:0,clampedQuizzes:0,
+    bankCount:0,clampedBank:0,
+    chatRefsCount:0,clampedChatRefs:0
+  }
+  if(!study||!docId)return out
+  for(const c of study.sections||[]){
+    let touches=false, clamped=false
+    if(c.doc===docId){
+      touches=true
+      if((Number.isInteger(c.start)&&c.start>maxIdx)||(Number.isInteger(c.end)&&c.end>maxIdx))clamped=true
+    }
+    if(Array.isArray(c.links)){
+      for(const l of c.links){
+        if(l?.doc!==docId)continue
+        touches=true
+        if((Number.isInteger(l.start)&&l.start>maxIdx)||(Number.isInteger(l.end)&&l.end>maxIdx))clamped=true
+      }
+    }
+    if(touches)out.sectionsCount++
+    if(clamped)out.clampedSections++
+  }
+  for(const v of [...(study.notes||[]),...(study.cards||[])]){
+    if(v?.ref?.doc!==docId)continue
+    out.notesCount++
+    if(Number.isInteger(v.ref.i)&&v.ref.i>maxIdx)out.clampedNotes++
+  }
+  for(const a of study.quizzes||[]){
+    for(const q of a?.items||[]){
+      let touches=false, clamped=false
+      if(q?.ref?.doc===docId){
+        touches=true
+        if(Number.isInteger(q.ref.i)&&q.ref.i>maxIdx)clamped=true
+      }
+      if(Array.isArray(q?.refs)){
+        for(const rf of q.refs){
+          if(rf?.doc!==docId)continue
+          touches=true
+          if(Number.isInteger(rf.i)&&rf.i>maxIdx)clamped=true
+        }
+      }
+      if(touches)out.quizzesCount++
+      if(clamped)out.clampedQuizzes++
+    }
+  }
+  for(const it of study.questionBank?.items||[]){
+    let touches=false, clamped=false
+    if(it?.sourceRef?.doc===docId){
+      touches=true
+      if(Number.isInteger(it.sourceRef.i)&&it.sourceRef.i>maxIdx)clamped=true
+    }
+    if(Array.isArray(it?.refs)){
+      for(const rf of it.refs){
+        if(rf?.doc!==docId)continue
+        touches=true
+        if(Number.isInteger(rf.i)&&rf.i>maxIdx)clamped=true
+      }
+    }
+    if(touches)out.bankCount++
+    if(clamped)out.clampedBank++
+  }
+  for(const t of treeNodes||[]){
+    const refs=[...(Array.isArray(t?.refs)?t.refs:[])]
+    for(const m of t?.messages||[]){
+      if(Array.isArray(m?.refs))refs.push(...m.refs)
+    }
+    for(const rf of refs){
+      if(rf?.doc!==docId)continue
+      out.chatRefsCount++
+      if(Number.isInteger(rf.i)&&rf.i>maxIdx)out.clampedChatRefs++
+    }
+  }
+  return out
+}
+
+export function clampDocPageRefs(study,treeNodes,docId,newCount){
+  const maxIdx=Math.max(0,(Number(newCount)||1)-1)
+  const clampIdx=i=>Math.max(0,Math.min(maxIdx,Number.isInteger(i)?i:0))
+  const impact=inspectDocPageRefImpact(study,treeNodes,docId,0,newCount)
+  if(!study||!docId)return impact
+  if(study.doc===docId&&Number.isInteger(study.i))study.i=clampIdx(study.i)
+  for(const c of study.sections||[]){
+    if(c.doc===docId){
+      c.start=clampIdx(c.start)
+      c.end=clampIdx(c.end)
+      if(c.start>c.end)c.start=c.end
+    }
+    if(Array.isArray(c.links)){
+      for(const l of c.links){
+        if(l?.doc!==docId)continue
+        l.start=clampIdx(l.start)
+        l.end=clampIdx(l.end)
+        if(l.start>l.end)l.start=l.end
+      }
+    }
+  }
+  for(const v of [...(study.notes||[]),...(study.cards||[])]){
+    if(v?.ref?.doc===docId)v.ref.i=clampIdx(v.ref.i)
+  }
+  for(const a of study.quizzes||[]){
+    for(const q of a?.items||[]){
+      if(q?.ref?.doc===docId)q.ref.i=clampIdx(q.ref.i)
+      if(Array.isArray(q?.refs)){
+        for(const rf of q.refs)if(rf?.doc===docId)rf.i=clampIdx(rf.i)
+      }
+    }
+  }
+  for(const it of study.questionBank?.items||[]){
+    if(it?.sourceRef?.doc===docId)it.sourceRef.i=clampIdx(it.sourceRef.i)
+    if(Array.isArray(it?.refs)){
+      for(const rf of it.refs)if(rf?.doc===docId)rf.i=clampIdx(rf.i)
+    }
+  }
+  for(const t of treeNodes||[]){
+    if(Array.isArray(t?.refs)){
+      for(const rf of t.refs)if(rf?.doc===docId)rf.i=clampIdx(rf.i)
+    }
+    for(const m of t?.messages||[]){
+      if(Array.isArray(m?.refs)){
+        for(const rf of m.refs)if(rf?.doc===docId)rf.i=clampIdx(rf.i)
+      }
+    }
+  }
+  return impact
+}
+

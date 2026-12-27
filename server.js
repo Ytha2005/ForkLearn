@@ -405,7 +405,8 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
         try{
           const builtinHook=makeBuiltinOfficeHook()
           const forceBuiltin=req.headers['x-forklearn-force-builtin']==='1'&&!!builtinHook
-          const out=await convertOfficeBufferToPdf(Buffer.concat(chunks),ext,{dataDir,builtinRenderer:builtinHook,forceBuiltin})
+          const bypassCache=req.headers['x-forklearn-no-cache']==='1'
+          const out=await convertOfficeBufferToPdf(Buffer.concat(chunks),ext,{dataDir,builtinRenderer:builtinHook,forceBuiltin,bypassCache})
           trace('convert_office',{ext,bytes:size,engine:out.engine,cached:out.cached?1:0,pdfBytes:out.pdf.length,ms:Date.now()-t0})
           res.writeHead(200,{
             'Content-Type':'application/pdf',
@@ -417,12 +418,19 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           return res.end(out.pdf)
         }catch(err){
           const status=err?.code==='NO_OFFICE_ENGINE'?503:(err?.code==='ENCRYPTED_FILE'?422:500)
-          trace('convert_office_err',{ext,bytes:size,code:err?.code||'CONVERT_FAILED',ms:Date.now()-t0,err:sanitizeTraceErr(err?.message||err)})
-          return json(status,{error:err.message,code:err?.code||'CONVERT_FAILED',engine:detectOfficeEngine(dataDir,{hasBuiltin:typeof builtinOfficeRenderer==='function'})})
+          const attempted=Array.isArray(err?.attempted)?err.attempted.map(a=>({engine:a.engine,error:sanitizeTraceErr(a.error)})):[]
+          trace('convert_office_err',{ext,bytes:size,code:err?.code||'CONVERT_FAILED',failedEngine:err?.engine||'',attempted:attempted.length,ms:Date.now()-t0,err:sanitizeTraceErr(err?.message||err)})
+          return json(status,{
+            error:err.message,
+            code:err?.code||'CONVERT_FAILED',
+            failedEngine:err?.engine||'',
+            attempted,
+            engine:detectOfficeEngine(dataDir,{hasBuiltin:typeof builtinOfficeRenderer==='function',forceRefresh:true})
+          })
         }
       }
       if(req.url==='/api/office-engine'){
-        return json(200,detectOfficeEngine(dataDir,{hasBuiltin:typeof builtinOfficeRenderer==='function'}))
+        return json(200,detectOfficeEngine(dataDir,{hasBuiltin:typeof builtinOfficeRenderer==='function',forceRefresh:true}))
       }
       if(req.url==='/api/office-engine/install'){
         try{
