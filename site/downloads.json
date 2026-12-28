@@ -1,24 +1,24 @@
 {
-  "version": "1.0.11",
-  "releaseDate": "2026-12-26",
+  "version": "1.0.16",
+  "releaseDate": "2026-12-28",
   "githubRepo": "Ytha2005/ForkLearn",
   "files": {
     "macArm64": {
       "label": "macOS 版",
       "arch": "Apple Silicon · .dmg",
-      "file": "ForkLearn-1.0.11-mac-arm64.dmg",
+      "file": "ForkLearn-1.0.16-mac-arm64.dmg",
       "size": "约 182 MB"
     },
     "macX64": {
       "label": "macOS (Intel)",
       "arch": "Intel 芯片 · .dmg",
-      "file": "ForkLearn-1.0.11-mac-x64.dmg",
+      "file": "ForkLearn-1.0.16-mac-x64.dmg",
       "size": "约 194 MB"
     },
     "winSetup": {
       "label": "Windows 版",
       "arch": "Windows 10/11 x64 · .exe",
-      "file": "ForkLearn-1.0.11-win-x64-setup.exe",
+      "file": "ForkLearn-1.0.16-win-x64-setup.exe",
       "size": "约 187 MB"
     }
   },
@@ -39,8 +39,8 @@
           "id": "cnb",
           "name": "腾讯云 CNB",
           "free": true,
-          "probeUrl": "https://cnb.cool/Ytha2005/ForkLearn/-/releases/download/v1.0.11/ping.txt",
-          "baseUrl": "https://cnb.cool/Ytha2005/ForkLearn/-/releases/download/v1.0.11",
+          "probeUrl": "https://cnb.cool/Ytha2005/ForkLearn/-/releases/download/v1.0.16/ping.txt",
+          "baseUrl": "https://cnb.cool/Ytha2005/ForkLearn/-/releases/download/v1.0.16",
           "ready": true
         },
         {
@@ -48,7 +48,7 @@
           "name": "Cloudflare R2",
           "free": true,
           "probeUrl": "https://pub-0bcec5e9a5f14388942210b643be958d.r2.dev/ping.txt",
-          "baseUrl": "https://pub-0bcec5e9a5f14388942210b643be958d.r2.dev/v1.0.11",
+          "baseUrl": "https://pub-0bcec5e9a5f14388942210b643be958d.r2.dev/v1.0.16",
           "ready": true
         },
         {
@@ -64,7 +64,7 @@
     {
       "id": "github",
       "name": "GitHub Releases",
-      "baseUrl": "https://github.com/Ytha2005/ForkLearn/releases/download/v1.0.11",
+      "baseUrl": "https://github.com/Ytha2005/ForkLearn/releases/download/v1.0.16",
       "releasePage": "https://github.com/Ytha2005/ForkLearn/releases/latest",
       "ready": true
     },
