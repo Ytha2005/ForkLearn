@@ -326,8 +326,52 @@ rl.on('line',line=>{
       await close(srv)
     }
   } finally {
-    fs.rmSync(mockDir,{recursive:true,force:true})
+    try { fs.rmSync(mockDir,{recursive:true,force:true,maxRetries:5,retryDelay:80}) } catch {}
   }
+})
+
+test('Issue #7: WorkBuddy & DSH listModels survive Windows EBUSY temp-dir cleanup, quoteWinArg preserves empty --tools arg, and ready-state picker avoids false 未登录',async()=>{
+  const {listModels,quoteWinArg}=require('../agents')
+  assert.equal(quoteWinArg(''),'""','empty arg (e.g. --tools "") stays quoted on Windows cmd.exe')
+  assert.equal(quoteWinArg('hy4'),'hy4')
+  assert.equal(quoteWinArg('a b'),'"a b"')
+
+  // Simulate Windows EBUSY thrown by fs.rmSync right after ACP child teardown in listModels
+  const origRmSync=fs.rmSync
+  let rmCalls=0
+  fs.rmSync=(p,opts)=>{
+    if(String(p).includes('fl-wb-models-')||String(p).includes('fl-models-')) {
+      rmCalls++
+      const err=Object.assign(Error('EBUSY: resource busy or locked, rmdir '+p),{code:'EBUSY'})
+      throw err
+    }
+    return origRmSync.call(fs,p,opts)
+  }
+  const createdDirs=[]
+  const origMkdtemp=fs.mkdtempSync
+  fs.mkdtempSync=(...a)=>{const d=origMkdtemp.apply(fs,a);createdDirs.push(d);return d}
+  try {
+    const wbList=await listModels('workbuddy',()=>'/mock/codebuddy',undefined,undefined,async()=>({
+      configOptions:[{category:'model',options:[{value:'hy4',name:'Hunyuan 4'}]}]
+    }))
+    assert.deepEqual(wbList,[{id:'hy4',name:'Hunyuan 4',efforts:[]}])
+    const dshList=await listModels('dsh',()=>'/mock/dsh',undefined,undefined,async()=>({
+      configOptions:[{category:'model',options:[{value:'deepseek-chat',name:'DeepSeek Chat'}]}]
+    }))
+    assert.equal(dshList.length,1)
+    assert.equal(dshList[0].id,'deepseek-chat')
+    assert.equal(dshList[0].name,'DeepSeek Chat')
+    assert.ok(rmCalls>=2,'simulated EBUSY fired during temp-dir cleanup without failing listModels')
+  } finally {
+    fs.rmSync=origRmSync
+    fs.mkdtempSync=origMkdtemp
+    for(const d of createdDirs) {try{origRmSync.call(fs,d,{recursive:true,force:true})}catch{}}
+  }
+
+  // Verify web/app.js distinguishes ready-state non-auth model error from 未登录
+  const appSrc=fs.readFileSync(path.join(__dirname,'../web/app.js'),'utf8')
+  assert.match(appSrc,/暂时无法加载模型/)
+  assert.match(appSrc,/const isAuthErr=st!=='ready'/)
 })
 
 // =========================================================================

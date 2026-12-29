@@ -11,7 +11,18 @@ const acp=require('./acp')
 const {resolveCliProxyEnv}=require('./proxy-fetch')
 const agents={codex:'codex',claude:'claude',agy:'agy',workbuddy:'codebuddy',dsh:'dsh'}
 const isWin=process.platform==='win32'
-const quoteWinArg=s=>/[\s"&|<>^()]/.test(s)?`"${String(s).replace(/"/g,'""')}"`:String(s)
+const quoteWinArg=s=>s===''?'""':/[\s"&|<>^()]/.test(s)?`"${String(s).replace(/"/g,'""')}"`:String(s)
+function removeDirQuietly(dir) {
+  if(!dir) return
+  try {
+    fs.rmSync(dir,{recursive:true,force:true,maxRetries:3,retryDelay:40})
+  } catch {
+    // On Windows, an exiting child (taskkill / child.kill) can briefly hold its cwd handle;
+    // never let temp-dir cleanup overwrite a resolved result or real error with EBUSY.
+    const t=setTimeout(()=>{try{fs.rmSync(dir,{recursive:true,force:true})}catch{}},1200)
+    t.unref?.()
+  }
+}
 const spawnCmd=(bin,args,opts)=>{
   if(isWin&&/\.(cmd|bat)$/i.test(bin)) {
     const comspec=process.env.ComSpec||'cmd.exe'
@@ -251,7 +262,7 @@ async function installAgentCLI(engine,{home=dataDir,send=fetch}={}) {
       fs.chmodSync(shFile,0o755)
     }
   } finally {
-    fs.rmSync(tmpDir,{recursive:true,force:true})
+    removeDirQuietly(tmpDir)
   }
   const hit=binary(engine)
   if(!hit) throw Error('安装已完成，但未检测到可执行入口')
@@ -642,7 +653,7 @@ async function approvals(approve) {
     })
   })
   await new Promise((ok,fail)=>server.once('error',fail).listen(path,ok))
-  return {path,close(){server.close();if(dir) fs.rmSync(dir,{recursive:true,force:true})}}
+  return {path,close(){server.close();removeDirQuietly(dir)}}
 }
 // Fast mixed CJK + Latin token estimator used between upstream usage updates.
 function tokenFloat(str) {
@@ -889,7 +900,7 @@ Answer study questions directly using the supplied material. Do not access files
         result=decode(engine,await execute(bin,args,stdin,cwd,signal,opts.timeout,extra,rowWatcher))
       }
     } catch(err) {
-      if(!key&&!native) fs.rmSync(dir,{recursive:true,force:true})
+      if(!key&&!native) removeDirQuietly(dir)
       if(err instanceof SyntaxError) throw Error('助手输出格式异常，请检查 CLI 版本')
       throw err
     } finally {bridge?.close()}
@@ -909,7 +920,7 @@ async function check(engine) {
   if(engine==='workbuddy') {
     const cwd=fs.mkdtempSync(join(tmpdir(),'fl-wb-check-'))
     try { return await acp.probeAuth({bin,args:['--acp'],cwd,env:runEnv,timeout:12000}) }
-    finally { try{fs.rmSync(cwd,{recursive:true,force:true})}catch{} }
+    finally { removeDirQuietly(cwd) }
   }
   const args={agy:['login','--status'],codex:['login','status'],claude:['auth','status','--json']}[engine]
   return new Promise(resolve=>{
@@ -960,7 +971,7 @@ function login(engine,opts={}) {
           finish(false)
           if(!settled){settled=true;clearTimeout(sniffTimer);reject(err)}
         })
-        .finally(()=>{try{fs.rmSync(cwd,{recursive:true,force:true})}catch{}})
+        .finally(()=>{removeDirQuietly(cwd)})
     }),err=>{finish(false);throw err})
   }
   return resolveCliProxyEnv(env).then(runEnv=>new Promise((resolve,reject)=>{
@@ -1055,14 +1066,14 @@ function listModels(engine,resolve=binary,run=launch,codexList=codex.models,acpO
       const dshEnv={...runEnv,...(extra||{}),DSH_PERMISSION_MODE:'read-only'}
       return acpOptions({bin,args:['--profile','acp'],cwd,env:dshEnv})
         .then(r=>dshModels(r.configOptions||[]))
-    }).finally(()=>fs.rmSync(cwd,{recursive:true,force:true}))
+    }).finally(()=>removeDirQuietly(cwd))
   }
   if(engine==='workbuddy') {
     const cwd=fs.mkdtempSync(join(tmpdir(),'fl-wb-models-'))
     return resolveCliProxyEnv(env).then(runEnv=>{
       return acpOptions({bin,args:['--acp'],cwd,env:{...runEnv,...(extra||{})}})
         .then(r=>workbuddyModels(r))
-    }).finally(()=>fs.rmSync(cwd,{recursive:true,force:true}))
+    }).finally(()=>removeDirQuietly(cwd))
   }
   if(engine==='codex') return resolveCliProxyEnv(env).then(async baseEnv=>{
     if(opts?.refresh&&opts?.auth!=='key') {
@@ -1079,4 +1090,4 @@ function listModels(engine,resolve=binary,run=launch,codexList=codex.models,acpO
   if(engine==='agy') return resolveCliProxyEnv(env).then(runEnv=>run(bin,['models'],'',undefined,undefined,60000,extractProxyOverlay(env,runEnv))).then(agyModels)
   return Promise.reject(Error('未知助手'))
 }
-module.exports={setTrace,dataDir,binary,findVersionedClaude,findWorkBuddyDesktopCli,detectDeepSeekHarness,detectLocalCLI,prepareDshKeyHome,formatDshModel,installAgentCLI,isolatedCodexHome,clearIsolatedCodexModelCache,claudeWatcher,agyModels,dshModels,workbuddyModels,dshModes,workbuddyModes,listModels,agents,command,decode,describe,approvals,claudeTools,check,login,loginStatus,makeRunner,runCLI:makeRunner()}
+module.exports={setTrace,dataDir,binary,quoteWinArg,removeDirQuietly,findVersionedClaude,findWorkBuddyDesktopCli,detectDeepSeekHarness,detectLocalCLI,prepareDshKeyHome,formatDshModel,installAgentCLI,isolatedCodexHome,clearIsolatedCodexModelCache,claudeWatcher,agyModels,dshModels,workbuddyModels,dshModes,workbuddyModes,listModels,agents,command,decode,describe,approvals,claudeTools,check,login,loginStatus,makeRunner,runCLI:makeRunner()}

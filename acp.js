@@ -19,7 +19,7 @@ function tokenFloat(str) {
 }
 
 const isWin=process.platform==='win32'
-const quoteWinArg=s=>/[\s"&|<>^()]/.test(s)?`"${String(s).replace(/"/g,'""')}"`:String(s)
+const quoteWinArg=s=>s===''?'""':/[\s"&|<>^()]/.test(s)?`"${String(s).replace(/"/g,'""')}"`:String(s)
 const spawnCmd=(bin,args,opts)=>{
   if(isWin&&/\.(cmd|bat)$/i.test(bin)) {
     const comspec=process.env.ComSpec||'cmd.exe'
@@ -32,7 +32,7 @@ const spawnCmd=(bin,args,opts)=>{
 }
 const killTree=(child,sig)=>{
   if(!child||child.exitCode!==null||child.killed) return
-  if(isWin&&child.pid&&child._flShell) {
+  if(isWin&&child.pid) {
     try { spawn('taskkill',['/PID',String(child.pid),'/T','/F'],{stdio:'ignore',windowsHide:true}).unref() } catch {}
     return
   }

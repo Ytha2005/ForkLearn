@@ -2814,9 +2814,19 @@ function enginePicker(initial) {
         if(!g||src.key==='apikey') return
         const box=el('div','menuGuideBox')
         const st=detected[engine]
-        box.append(el('div','menuGuideTitle',st==='missing'?names[engine]+' 未安装':names[engine]+' 未登录'))
+        const isAuthErr=st!=='ready'||!errMsg||/未登录|登录|授权|auth|login|credential|401/i.test(errMsg)
+        box.append(el('div','menuGuideTitle',st==='missing'?names[engine]+' 未安装':isAuthErr?names[engine]+' 未登录':names[engine]+' 暂时无法加载模型'))
         if(errMsg) box.append(el('div','menuGuideErr',errMsg))
         const actRow=el('div','menuGuideActs')
+        const refreshAction=button(null,'刷新',async ev=>{
+          ev.currentTarget.disabled=true
+          try {
+            const r=await api('status',engine)
+            detected[engine]=r.status
+            await loadModels(engine,true).catch(()=>{})
+          } catch {}
+          draw()
+        },(st==='ready'&&!isAuthErr?'primary':'border')+' miniGuideBtn')
         if(st==='missing'&&(engine==='claude'||engine==='codex'||engine==='agy'||engine==='workbuddy')) {
           const instBtn=button(null,'安装 CLI',async()=>{
             instBtn.disabled=true;instBtn.textContent='安装中…'
@@ -2826,21 +2836,15 @@ function enginePicker(initial) {
               draw()
             } catch(err) {notice(err.message);instBtn.disabled=false;instBtn.textContent='安装 CLI'}
           },'primary miniGuideBtn')
-          actRow.append(instBtn)
-        } else if(st!=='missing') {
+          actRow.append(instBtn,refreshAction)
+        } else if(st==='ready'&&!isAuthErr) {
+          const relogBtn=button(null,'重登',()=>triggerBrowserLogin(engine,relogBtn,()=>draw(),engine==='workbuddy'?{method:'internal'}:{}),'border miniGuideBtn')
+          actRow.append(refreshAction,relogBtn)
+        } else {
           const webLoginBtn=button(null,engine==='workbuddy'?'微信登录':'浏览器登录',()=>triggerBrowserLogin(engine,webLoginBtn,()=>draw(),engine==='workbuddy'?{method:'internal'}:{}),'primary miniGuideBtn')
-          actRow.append(webLoginBtn)
+          actRow.append(webLoginBtn,refreshAction)
         }
         actRow.append(
-          button(null,'刷新',async ev=>{
-            ev.currentTarget.disabled=true
-            try {
-              const r=await api('status',engine)
-              detected[engine]=r.status
-              await loadModels(engine,true).catch(()=>{})
-            } catch {}
-            draw()
-          },'border miniGuideBtn'),
           button(null,'设置',()=>{closePopover();settings('agents',engine)},'border miniGuideBtn')
         )
         box.append(actRow)
