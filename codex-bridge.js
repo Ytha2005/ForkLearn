@@ -682,8 +682,16 @@ async function fetchWithRelayFallback({endpoint,headers,payload,wireFormat,upstr
     }
     const stripped={...activePayload}
     let changed=false
-    for(const k of ['thinking','enable_thinking','reasoning_effort','reasoning','stream_options','context_management','output_config','metadata','include','store','prompt_cache_key','service_tier']) {
+    for(const k of ['thinking','enable_thinking','reasoning_effort','reasoning','stream_options','context_management','output_config','metadata','include','store','prompt_cache_key','service_tier','enable_search','plugins']) {
       if(k in stripped) {delete stripped[k];changed=true}
+    }
+    if(Array.isArray(stripped.tools)) {
+      const filteredTools=stripped.tools.filter(t=>!(t&&(t.type==='web_search'||t.type==='web_search_preview'||t.type==='web_search_20250305'||t.name==='web_search')))
+      if(filteredTools.length!==stripped.tools.length) {
+        if(filteredTools.length) stripped.tools=filteredTools
+        else delete stripped.tools
+        changed=true
+      }
     }
     if(/max_completion_tokens/i.test(errText)&&'max_tokens' in stripped) {
       stripped.max_completion_tokens=stripped.max_tokens

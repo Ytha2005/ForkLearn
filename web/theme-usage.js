@@ -4,7 +4,15 @@
 // and Sanitized Diagnostics UI.
 window.ForkLearnUX=(()=>{
   const THEME_KEY='forklearn-theme'
+  const FONT_SIZE_KEY='forklearn-font-size'
   const USAGE_KEY='forklearn-usage-v1'
+  const DEFAULT_FONT_SIZE=15, MIN_FONT_SIZE=12, MAX_FONT_SIZE=24
+  const FONT_PRESETS=[
+    {label:'小',size:13},
+    {label:'标准',size:15},
+    {label:'大',size:17},
+    {label:'特大',size:20}
+  ]
   const TAB_ID=(typeof crypto!=='undefined'&&crypto.randomUUID)?crypto.randomUUID():('tab-'+Math.random().toString(36).slice(2))
 
   // ---- 1. Theme (system | light | dark) ----
@@ -51,6 +59,49 @@ window.ForkLearnUX=(()=>{
   }
   if(mq?.addEventListener) mq.addEventListener('change',()=>{if(themeMode==='system') applyTheme(true)})
   applyTheme(false)
+
+  // ---- 1b. Reading Font Size (12px..24px, default 15px, persisted) ----
+  const fontListeners=new Set()
+  const clampFontSize=v=>{
+    const n=Math.round(Number(v))
+    if(!Number.isFinite(n)) return DEFAULT_FONT_SIZE
+    return Math.max(MIN_FONT_SIZE,Math.min(MAX_FONT_SIZE,n))
+  }
+  let readingFontSize=(()=>{
+    try {
+      const saved=localStorage.getItem(FONT_SIZE_KEY)
+      return saved!==null&&saved!==''?clampFontSize(saved):DEFAULT_FONT_SIZE
+    } catch { return DEFAULT_FONT_SIZE }
+  })()
+  function applyReadingFontSize(notify=false) {
+    if(typeof document!=='undefined'&&document.documentElement) {
+      document.documentElement.style.setProperty('--reading-font-size',readingFontSize+'px')
+      const lh=readingFontSize>=20?1.78:readingFontSize<=13?1.88:1.85
+      document.documentElement.style.setProperty('--reading-line-height',String(lh))
+    }
+    if(notify) {
+      for(const fn of fontListeners) { try { fn(readingFontSize) } catch {} }
+    }
+    return readingFontSize
+  }
+  function getReadingFontSize() { return readingFontSize }
+  function setReadingFontSize(px) {
+    const next=clampFontSize(px)
+    readingFontSize=next
+    try { localStorage.setItem(FONT_SIZE_KEY,String(next)) } catch {}
+    return applyReadingFontSize(true)
+  }
+  function stepReadingFontSize(delta) {
+    return setReadingFontSize(readingFontSize+(Number(delta)||0))
+  }
+  function resetReadingFontSize() {
+    return setReadingFontSize(DEFAULT_FONT_SIZE)
+  }
+  function onFontSizeChange(fn) {
+    fontListeners.add(fn)
+    return ()=>fontListeners.delete(fn)
+  }
+  applyReadingFontSize(false)
 
   // ---- 2. Token Usage Tracker (Tokens ONLY — zero price/currency calculations) ----
   function todayKey() {
@@ -208,6 +259,8 @@ window.ForkLearnUX=(()=>{
 
   return {
     getThemeMode,setThemeMode,isDark,toggleThemeQuick,onThemeChange,
+    getReadingFontSize,setReadingFontSize,stepReadingFontSize,resetReadingFontSize,onFontSizeChange,
+    FONT_PRESETS,DEFAULT_FONT_SIZE,MIN_FONT_SIZE,MAX_FONT_SIZE,
     recordUsage,getUsageStats,getTopicUsage,resetUsage,formatTokens,cacheHitRate,
     noteLoadedTimestamp,announceSaved,isStaleTab,onStaleTab,
     getStorageEstimate,scheduleAutoBackup

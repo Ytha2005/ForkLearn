@@ -7862,3 +7862,109 @@ export function clampDocPageRefs(study,treeNodes,docId,newCount){
   return impact
 }
 
+// ---- Outline Learning Checklist & Check-off Progress Tracking (Issue #4) ----
+export function isSectionChecked(sec,chNode=null){
+  return Boolean(sec?.checked||chNode?.done)
+}
+
+export function setSectionChecked(study,allNodes,rootId,secId,checked){
+  if(!study||!Array.isArray(study.sections)||!secId)return false
+  const sec=study.sections.find(c=>c.id===secId)
+  if(!sec)return false
+  const val=Boolean(checked)
+  if(val) sec.checked=true
+  else delete sec.checked
+  if(val) sec.state=2
+  else if(sec.state===2) sec.state=0
+  if(Array.isArray(allNodes)) {
+    for(const n of allNodes) {
+      if(n&&n.parent===rootId&&n.chapter===secId&&!n.archived) {
+        n.done=val
+      }
+    }
+  }
+  return true
+}
+
+export function setChapterGroupChecked(study,allNodes,rootId,secIds,checked){
+  if(!study||!Array.isArray(study.sections)||!Array.isArray(secIds))return 0
+  let changed=0
+  for(const id of secIds) {
+    if(setSectionChecked(study,allNodes,rootId,id,checked)) changed++
+  }
+  return changed
+}
+
+export function computeChecklistStats(study,allNodes=[],rootId=''){
+  const secs=Array.isArray(study?.sections)?study.sections:[]
+  const docs=Array.isArray(study?.docs)?study.docs:[]
+  const chBySec=new Map()
+  for(const n of Array.isArray(allNodes)?allNodes:[]) {
+    if(n&&(!rootId||n.parent===rootId)&&n.chapter&&!n.archived) chBySec.set(n.chapter,n)
+  }
+  const gi=groupSectionsByChapter(secs,docs)
+  let total=0, checked=0
+  const groups=gi.groups.map(grp=>{
+    let gChecked=0
+    const items=grp.items.map(({sec,idx,code})=>{
+      const ch=chBySec.get(sec.id)||null
+      const isDone=isSectionChecked(sec,ch)
+      const taught=Boolean(ch?.messages?.some(m=>m.role==='assistant'&&['teach','teachPart','teachPage'].includes(m.task)))
+      total++
+      if(isDone) {checked++;gChecked++}
+      return {
+        sec,
+        idx,
+        code,
+        title:cleanSectionDisplayTitle(sec.title||'',code),
+        checked:isDone,
+        taught
+      }
+    })
+    const gTotal=items.length
+    return {
+      key:grp.key,
+      title:grp.title,
+      total:gTotal,
+      checked:gChecked,
+      remaining:gTotal-gChecked,
+      pct:gTotal?Math.round(gChecked*100/gTotal):0,
+      items
+    }
+  })
+  return {
+    total,
+    checked,
+    remaining:total-checked,
+    pct:total?Math.round(checked*100/total):0,
+    grouped:gi.grouped,
+    groups
+  }
+}
+
+export function formatChecklistMarkdown(courseTitle,study,allNodes=[],rootId=''){
+  const stats=computeChecklistStats(study,allNodes,rootId)
+  const out=[`# ${courseTitle||'课程'} · 学习进度清单`,'',`> 已学 ${stats.checked} / ${stats.total} 节（${stats.pct}%）`,'']
+  if(!stats.total) return out.concat('暂无大纲章节。').join('\n')+'\n'
+  if(stats.grouped) {
+    for(const grp of stats.groups) {
+      out.push(`## ${grp.title}（${grp.checked}/${grp.total}）`)
+      for(const it of grp.items) {
+        const mark=it.checked?'x':' '
+        const star=it.sec.important?' ★':''
+        out.push(`- [${mark}] ${it.code?it.code+' ':''}${it.title}${star}`)
+      }
+      out.push('')
+    }
+  } else {
+    for(const it of stats.groups[0]?.items||[]) {
+      const mark=it.checked?'x':' '
+      const star=it.sec.important?' ★':''
+      out.push(`- [${mark}] ${it.code?it.code+' ':''}${it.title}${star}`)
+    }
+    out.push('')
+  }
+  return out.join('\n').replace(/\n{3,}/g,'\n\n').trim()+'\n'
+}
+
+

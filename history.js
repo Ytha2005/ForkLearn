@@ -10,7 +10,8 @@ const codex=require('./codex')
 const dirs={
   codex:[[join(process.env.CODEX_HOME||join(homedir(),'.codex'),'sessions'),3]],
   claude:[[join(process.env.CLAUDE_CONFIG_DIR||join(homedir(),'.claude'),'projects'),1]],
-  agy:['antigravity','antigravity-ide','antigravity-cli'].map(name=>[join(homedir(),'.gemini',name,'brain'),1])
+  agy:['antigravity','antigravity-ide','antigravity-cli'].map(name=>[join(homedir(),'.gemini',name,'brain'),1]),
+  workbuddy:[]
 }
 const hash=text=>createHash('sha256').update(text).digest('hex')
 const stamp=stat=>stat.size+'-'+stat.mtimeMs

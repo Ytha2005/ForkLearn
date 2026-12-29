@@ -11,6 +11,7 @@ const {providers,keychain}=require('./providers')
 const {credentials}=require('./credentials')
 const {handleCodexBridge,handleClaudeBridge}=require('./codex-bridge')
 const {runDirectLLM}=require('./direct-llm')
+const {createSearchConfigStore,extractSearchQuery,performWebSearch,formatWebSearchContext,applyNativeSearchToRequest,validateSearchConfig}=require('./web-search')
 const {proxyFetch}=require('./proxy-fetch')
 const {createVaultStore}=require('./vault')
 const {patchPdfWorkerSource}=require('./pdf-worker-patch')
@@ -85,7 +86,7 @@ function sanitizeTraceErr(raw) {
     .slice(0,140)
 }
 
-function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{approvalTimeout=300000,batchCooldownMs=2000,fgGraceMs=180,fgWarmHoldMs=null,trace=()=>{},creds=credentials(null,proxyFetch),workspaces=join(dataDir,'workspaces'),backupDir=dataDir,system=readSystemStats,models=(e,extra,opts)=>listModels(e,undefined,undefined,undefined,undefined,undefined,extra,opts),check:checkAgent=check,login:loginAgent=login,loginStatus:getLoginStatus=loginStatus,directLlm=(run===runCLI?runDirectLLM:null),directFetch=proxyFetch,builtinOfficeRenderer=null,appVersion=APP_VERSION,shellVersion=SHELL_VERSION,baseRoot=BASE_ROOT,updatesDir=process.env.FORKLEARN_UPDATES_DIR||'',updateManifestUrls=null,allowLocalUpdateHttp=null,autoUpdateCheck=null,onRestartForUpdate=null,allowLocalZyxfHttp=false}={}) {
+function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{approvalTimeout=300000,batchCooldownMs=2000,fgGraceMs=180,fgWarmHoldMs=null,trace=()=>{},creds=credentials(null,proxyFetch),searchConfig=createSearchConfigStore(null),webSearchFn=performWebSearch,workspaces=join(dataDir,'workspaces'),backupDir=dataDir,system=readSystemStats,models=(e,extra,opts)=>listModels(e,undefined,undefined,undefined,undefined,undefined,extra,opts),check:checkAgent=check,login:loginAgent=login,loginStatus:getLoginStatus=loginStatus,directLlm=(run===runCLI?runDirectLLM:null),directFetch=proxyFetch,builtinOfficeRenderer=null,appVersion=APP_VERSION,shellVersion=SHELL_VERSION,baseRoot=BASE_ROOT,updatesDir=process.env.FORKLEARN_UPDATES_DIR||'',updateManifestUrls=null,allowLocalUpdateHttp=null,autoUpdateCheck=null,onRestartForUpdate=null,allowLocalZyxfHttp=false}={}) {
   if(process.platform==='darwin') {
     try {
       mkdirSync(workspaces,{recursive:true})
@@ -708,7 +709,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
           platform:process.platform,
           deepseek:detectDeepSeekHarness(),
           localCLI:detectLocalCLI(),
-          installed:{claude:!!binary('claude'),codex:!!binary('codex'),agy:!!binary('agy'),dsh:!!binary('dsh')}
+          installed:{claude:!!binary('claude'),codex:!!binary('codex'),agy:!!binary('agy'),workbuddy:!!binary('workbuddy'),dsh:!!binary('dsh')}
         })
       }
       if(engine==='api'&&req.url==='/api/install-cli') {
@@ -716,7 +717,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
         const out=await installAgentCLI(target)
         modelCache.clear()
         const st=await checkAgent(target).catch(()=>'login')
-        return json(200,{...out,status:st,installed:{claude:!!binary('claude'),codex:!!binary('codex'),agy:!!binary('agy'),dsh:!!binary('dsh')}})
+        return json(200,{...out,status:st,installed:{claude:!!binary('claude'),codex:!!binary('codex'),agy:!!binary('agy'),workbuddy:!!binary('workbuddy'),dsh:!!binary('dsh')}})
       }
       if(engine==='api'&&req.url==='/api/keys') {
         if(!raw) return json(200,{keys:creds.status()})
@@ -732,6 +733,25 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
         const status=creds.configure(platform,config)
         modelCache.clear()
         return json(200,{keys:status})
+      }
+      if(engine==='api'&&req.url==='/api/search-config') {
+        if(!raw) return json(200,{config:searchConfig.status()})
+        const body=JSON.parse(raw)
+        if(body.action==='test') {
+          const savedCfg=searchConfig.get()
+          const testInput=body.config
+            ?{...body.config,key:(body.config.reuseSaved&&!String(body.config.key||'').trim())?savedCfg.key:(body.config.key||'')}
+            :savedCfg
+          const validCfg=validateSearchConfig(testInput)
+          if(validCfg.provider==='native') {
+            return json(200,{ok:true,provider:'native',query:String(body.query||''),results:[],note:'已选择服务商原生联网搜索（不支持原生联网的端点将自动回退免配置检索）'})
+          }
+          const testQ=String(body.query||'操作系统 级联终止 cascading termination').trim().slice(0,120)
+          const r=await webSearchFn({query:testQ,config:validCfg,fetchImpl:directFetch})
+          return json(200,{ok:r.ok&&r.results.length>0,provider:r.provider,query:r.query,count:r.results.length,results:r.results.slice(0,3),...(r.error?{error:r.error}:{})})
+        }
+        const status=searchConfig.configure(body.config)
+        return json(200,{config:status})
       }
       // "key" runs the platform agent with a ForkLearn-held API key instead of the user's sign-in.
       const auth=req.headers['x-forklearn-auth']==='key'?'key':'account'
@@ -925,10 +945,15 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
       if(req.url==='/api/login') {
         clearModelCacheFor(engine)
         if(engine==='codex') clearIsolatedCodexModelCache()
-        const r=await loginAgent(engine,{onFinish:()=>{
-          clearModelCacheFor(engine)
-          if(engine==='codex') clearIsolatedCodexModelCache()
-        }})
+        let loginOpts={}
+        try { if(raw&&raw.trim().startsWith('{')) loginOpts=JSON.parse(raw) } catch {}
+        const r=await loginAgent(engine,{
+          ...(typeof loginOpts.method==='string'?{method:loginOpts.method}:{}),
+          onFinish:()=>{
+            clearModelCacheFor(engine)
+            if(engine==='codex') clearIsolatedCodexModelCache()
+          }
+        })
         return json(200,r||{started:true})
       }
       if(req.url==='/api/list') return json(200,await sessions.list(engine,Math.max(0,parseInt(raw,10)||0)))
@@ -969,6 +994,11 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
       }
       const studyTools=req.headers['x-forklearn-study-tools']==='1'
       const ephemeral=req.headers['x-forklearn-ephemeral']==='1'
+      const wantWebSearch=req.headers['x-forklearn-web-search']==='1'
+      let rawSearchQuery=''
+      if(wantWebSearch&&typeof req.headers['x-forklearn-search-query']==='string') {
+        try { rawSearchQuery=decodeURIComponent(req.headers['x-forklearn-search-query']).slice(0,220) } catch { rawSearchQuery=String(req.headers['x-forklearn-search-query']).slice(0,220) }
+      }
       const effectiveMode=studyTools&&mode==='all'?'read':mode
       const reqPriority=normalizePriority(req.headers['x-forklearn-priority'],PRIORITY.FOREGROUND)
       if((source||key)&&busy.has(source||key)) return json(409,{error:'本分支还在等待回答'})
@@ -989,19 +1019,48 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
       const controller=new AbortController()
       res.on('close',()=>{if(!res.writableEnded) controller.abort()})
       const wantStream=req.headers['x-forklearn-stream']==='1'
+      const prepareWebSearch=async(emitFn=null,upstreamForNative=null)=>{
+        if(!wantWebSearch||source) return {promptText:raw,sources:[],nativeSearch:false}
+        const cfg=searchConfig.get()
+        if(cfg.provider==='native'&&upstreamForNative) {
+          const wf=upstreamForNative.wireFormat==='anthropic'?'anthropic':upstreamForNative.wireFormat==='responses'?'responses':'chat'
+          const probe=applyNativeSearchToRequest({wireFormat:wf,payload:{model:tune.model||upstreamForNative.models?.[0]||''},upstream:upstreamForNative})
+          if(probe.applied) {
+            emitFn?.({type:'search',status:'native',provider:'native',query:extractSearchQuery({rawQuery:rawSearchQuery,prompt:raw}),results:[]})
+            return {promptText:raw,sources:[],nativeSearch:true}
+          }
+        }
+        const searchQ=extractSearchQuery({rawQuery:rawSearchQuery,prompt:raw})
+        emitFn?.({type:'search',status:'searching',provider:cfg.provider==='native'?'auto':cfg.provider,query:searchQ})
+        const effectiveCfg=cfg.provider==='native'?{...cfg,provider:'auto'}:cfg
+        const sRes=await webSearchFn({query:searchQ,config:effectiveCfg,fetchImpl:directFetch,signal:controller.signal})
+        const sources=(sRes.results||[]).map(r=>({title:r.title,url:r.url,domain:r.domain,snippet:r.snippet}))
+        emitFn?.({type:'search',status:sources.length?'done':(sRes.ok?'empty':'error'),provider:sRes.provider,query:searchQ,results:sources,...(sRes.error?{error:sRes.error}:{})})
+        trace('web_search',{rid,provider:sRes.provider,hits:sources.length,ok:sRes.ok?1:0})
+        return {promptText:sources.length?(raw+formatWebSearchContext(sRes)):raw,sources,nativeSearch:false}
+      }
       try {
-        if(engine==='api'&&!wantStream) return json(200,await keys.ask(raw,key,controller.signal,null,stagedImages))
-        if(effectiveMode!=='chat'||wantStream) return await stream(engine,raw,key,controller,{mode:effectiveMode,cwd,scope,tune,source,validTree,studyTools,ephemeral,stagedImages,auth,onFirstToken,releaseSlot})
+        if(engine==='api'&&!wantStream) {
+          const ws=await prepareWebSearch(null,null)
+          const data=await keys.ask(ws.promptText,key,controller.signal,null,stagedImages)
+          return json(200,{...data,...(ws.sources.length?{sources:ws.sources}:{})})
+        }
+        if(effectiveMode!=='chat'||wantStream) return await stream(engine,raw,key,controller,{mode:effectiveMode,cwd,scope,tune,source,validTree,studyTools,ephemeral,stagedImages,auth,onFirstToken,releaseSlot,prepareWebSearch})
         if(directLlm&&auth==='key'&&!source) {
           const upstream=resolveDirectUpstream(engine)
-          return json(200,await directLlm({
-            upstream,prompt:raw,threadKey:key,historyMap:directHistory,engine,
+          const ws=await prepareWebSearch(null,upstream)
+          const data=await directLlm({
+            upstream,prompt:ws.promptText,threadKey:key,historyMap:directHistory,engine,
             model:tune.model,effort:tune.effort,images:stagedImages,
+            webSearch:ws.nativeSearch?'native':false,
             signal:controller.signal,trace,sendFetch:directFetch
-          }))
+          })
+          return json(200,{...data,...(ws.sources.length?{sources:ws.sources}:{})})
         }
         const native=source?await sessions.resume(engine,source):undefined
-        json(200,await run(engine,raw,key,controller.signal,native,source?{}:{...tune,...(ephemeral?{ephemeral:true}:{}),...(validTree?{tree:validTree}:{}),...(stagedImages.length?{images:stagedImages}:{})}))
+        const ws=!native?await prepareWebSearch(null,null):{promptText:raw,sources:[],nativeSearch:false}
+        const data=await run(engine,ws.promptText,key,controller.signal,native,source?{}:{...tune,...(ephemeral?{ephemeral:true}:{}),...(validTree?{tree:validTree}:{}),...(stagedImages.length?{images:stagedImages}:{})})
+        json(200,{...data,...(ws.sources.length?{sources:ws.sources}:{})})
       }
       finally {
         releaseSlot()
@@ -1012,7 +1071,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
     }
 
     // Tool runs (and X-ForkLearn-Stream=1 chat runs) answer as NDJSON so approval cards & live progress can appear while waiting.
-    async function stream(engine,raw,key,controller,{mode,cwd,scope,tune,source,validTree,studyTools,ephemeral=false,stagedImages=[],auth='account',onFirstToken=null,releaseSlot=null}) {
+    async function stream(engine,raw,key,controller,{mode,cwd,scope,tune,source,validTree,studyTools,ephemeral=false,stagedImages=[],auth='account',onFirstToken=null,releaseSlot=null,prepareWebSearch=null}) {
       let fgTokenSeen=false
       const trackProgress=emitFn=>p=>{
         if(!fgTokenSeen&&((p?.tokens||0)>0||(p?.thinkTokens||0)>0||(p?.chars||0)>0||p?.delta)){
@@ -1027,9 +1086,10 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
         const emit=event=>{if(!res.destroyed&&!res.writableEnded) res.write(JSON.stringify(event)+'\n')}
         emit({type:'progress',phase:'thinking',tokens:0,thinkTokens:0,chars:0})
         try {
-          const data=await keys.ask(raw,key,controller.signal,trackProgress(emit),stagedImages)
+          const ws=prepareWebSearch?await prepareWebSearch(emit,null):{promptText:raw,sources:[],nativeSearch:false}
+          const data=await keys.ask(ws.promptText,key,controller.signal,trackProgress(emit),stagedImages)
           onFirstToken?.()
-          emit({type:'done',...data})
+          emit({type:'done',...data,...(ws.sources.length?{sources:ws.sources}:{})})
         } catch(err) {
           trace('ask_err',{rid,engine,err:sanitizeTraceErr(err?.message||err)})
           emit({type:'error',error:err.code?'本地文件或助手不可用，请刷新重试':err.message})
@@ -1046,15 +1106,17 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
         const emit=event=>{if(!res.destroyed&&!res.writableEnded) res.write(JSON.stringify(event)+'\n')}
         try {
           const upstream=resolveDirectUpstream(engine)
+          const ws=prepareWebSearch?await prepareWebSearch(emit,upstream):{promptText:raw,sources:[],nativeSearch:false}
           const askTimeoutMs=(tune.effort==='off'||tune.effort==='none')?90000:(tune.effort==='low'?120000:240000)
           const data=await directLlm({
-            upstream,prompt:raw,threadKey:key,historyMap:directHistory,engine,
+            upstream,prompt:ws.promptText,threadKey:key,historyMap:directHistory,engine,
             model:tune.model,effort:tune.effort,images:stagedImages,
+            webSearch:ws.nativeSearch?'native':false,
             signal:controller.signal,timeoutMs:askTimeoutMs,
             onProgress:trackProgress(emit),trace,sendFetch:directFetch
           })
           onFirstToken?.()
-          emit({type:'done',...data})
+          emit({type:'done',...data,...(ws.sources.length?{sources:ws.sources}:{})})
         } catch(err) {
           trace('ask_err',{rid,engine,err:sanitizeTraceErr(err?.message||err)})
           emit({type:'error',error:err.code?'本地文件或助手不可用，请刷新重试':err.message})
@@ -1105,15 +1167,16 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
       }
       controller.signal.addEventListener('abort',()=>{for(const id of [...mine]) approvals.get(id)?.settle('deny')})
       try {
+        const ws=!native&&prepareWebSearch?await prepareWebSearch(emit,null):{promptText:raw,sources:[],nativeSearch:false}
         const askTimeoutMs=(!native&&mode==='chat')
           ?((tune.effort==='off'||tune.effort==='none')?75000:(tune.effort==='low'?95000:180000))
           :undefined
         const runOpts=mode!=='chat'
           ?{...(native?{}:tune),mode,cwd,approve,onEvent:emit,onProgress:trackProgress(emit),...(studyTools?{allowedTools:'Read,Grep,Glob'}:{}),...(stagedImages.length?{images:stagedImages}:{})}
           :{...(native?{}:{...tune,...(ephemeral?{ephemeral:true}:{}),...(validTree?{tree:validTree}:{}),...(askTimeoutMs?{timeout:askTimeoutMs}:{})}),...(stagedImages.length?{images:stagedImages}:{}),onProgress:trackProgress(emit)}
-        const data=await run(engine,raw,key,controller.signal,native,runOpts)
+        const data=await run(engine,ws.promptText,key,controller.signal,native,runOpts)
         onFirstToken?.()
-        emit({type:'done',...data})
+        emit({type:'done',...data,...(ws.sources.length?{sources:ws.sources}:{})})
       } catch(err) {
         trace('ask_err',{rid,engine,err:sanitizeTraceErr(err?.message||err)})
         emit({type:'error',error:err.code?'本地文件或助手不可用，请刷新重试':err.message})
@@ -1180,11 +1243,13 @@ if(require.main===module) {
       :null
     const apiStore=createVaultStore('default',dataDir,{masterKeyHex:desktopCfg.vaultKeyHex,legacyStore:keychain(undefined,'default',dataDir)})
     const platformStore=createVaultStore('platform-keys',dataDir,{masterKeyHex:desktopCfg.vaultKeyHex,legacyStore:keychain(undefined,'platform-keys',dataDir)})
+    const searchStore=createVaultStore('web-search',dataDir,{masterKeyHex:desktopCfg.vaultKeyHex,legacyStore:keychain(undefined,'web-search',dataDir)})
     const onRestartForUpdate=typeof process.send==='function'
       ?(version)=>{try{process.send({type:'relaunch-for-update',version})}catch{}}
       :null
     const srv=createServer(runCLI,library(),providers(proxyFetch,apiStore),{
       creds:credentials(platformStore,proxyFetch),
+      searchConfig:createSearchConfigStore(searchStore),
       trace,
       builtinOfficeRenderer,
       onRestartForUpdate

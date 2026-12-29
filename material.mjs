@@ -2334,11 +2334,12 @@ export function remapSections(doc,old,plan){
     const concepts=p.concepts||[...new Set(matches.map(c=>c.concepts).filter(Boolean))].join('、')
     const group=p.group||exact?.group||''
     const links=p.links?.length?p.links:exact?.links||[]
-    const completed=matches.filter(c=>c.state===2).sort((a,b)=>a.start-b.start)
+    const completed=matches.filter(c=>c.state===2||c.checked).sort((a,b)=>a.start-b.start)
     let next=p.start
     for(const c of completed)if(c.start<=next)next=Math.max(next,c.end+1)
     const state=exact?.state??(matches.some(c=>c.state===3)?3:next>p.end?2:matches.some(c=>c.state)?1:0)
-    return {...p,id:exact?.id||crypto.randomUUID(),doc:doc.id,focus,state,...(exact?.important?{important:true}:{}),...(exact?.depth?{depth:exact.depth}:{}),...(group?{group}:{}),...(concepts?{concepts}:{}),...(links.length?{links}:{})}
+    const checked=exact?.checked!=null?Boolean(exact.checked):(next>p.end&&matches.some(c=>c.checked||c.state===2))
+    return {...p,id:exact?.id||crypto.randomUUID(),doc:doc.id,focus,state,...(checked?{checked:true}:{}),...(exact?.important?{important:true}:{}),...(exact?.depth?{depth:exact.depth}:{}),...(group?{group}:{}),...(concepts?{concepts}:{}),...(links.length?{links}:{})}
   })
 }
 

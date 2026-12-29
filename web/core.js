@@ -739,11 +739,15 @@ const ForkLearn = (() => {
           const refs=am.refs?.length?am.refs:t.refs
           const body=fmtBody(am.text,refs)
           const refLine=fmtRefs(refs)
+          const srcLine=Array.isArray(am.sources)&&am.sources.length
+            ?('\n*联网参考*：'+am.sources.filter(s=>s?.url).map(s=>'['+String(s.title||s.domain||s.url).replace(/[\[\]]/g,'')+']('+s.url+')').join(' · '))
+            :''
           if(body.includes('\n')||body.length>200) {
             lines.push('',(am.pinned?'★ ':'')+'**答**：','',body)
             if(refLine) lines.push(refLine.replace(/^\n+/,''))
+            if(srcLine) lines.push(srcLine.replace(/^\n+/,''))
           } else {
-            lines.push('- '+(am.pinned?'★ ':'')+'**答**：'+body+(refLine?refLine.replace(/^\n+/,'\n'):''))
+            lines.push('- '+(am.pinned?'★ ':'')+'**答**：'+body+(refLine?refLine.replace(/^\n+/,'\n'):'')+(srcLine?srcLine.replace(/^\n+/,'\n'):''))
           }
         }
         if(!asstMsgs.length&&t.refs?.length) {
@@ -813,6 +817,15 @@ const ForkLearn = (() => {
     const startNode=mode==='branch'?(nodes.find(n=>n.id===targetId)||root):root
     const header=mode==='branch'?'# '+startNode.title+' · 分支总结提纲':'# '+root.title+' · 对话树笔记'
     const out=[header,'']
+    if(mode==='all'&&root.study?.sections?.length&&root.study.sections.some(sec=>sec.checked||nodes.some(x=>x.parent===root.id&&x.chapter===sec.id&&!x.archived&&x.done))) {
+      const doneCnt=root.study.sections.filter(sec=>sec.checked||nodes.some(x=>x.parent===root.id&&x.chapter===sec.id&&!x.archived&&x.done)).length
+      out.push('## 学习进度清单（'+doneCnt+'/'+root.study.sections.length+'）','')
+      for(const sec of root.study.sections) {
+        const isDone=Boolean(sec.checked||nodes.some(x=>x.parent===root.id&&x.chapter===sec.id&&!x.archived&&x.done))
+        out.push('- ['+(isDone?'x':' ')+'] '+(sec.group?sec.group+' · ':'')+sec.title)
+      }
+      out.push('')
+    }
     const walk=(n,depth)=>{
       out.push(fmtNode(n,depth),'')
       for(const kid of orderKids(n)) walk(kid,depth+1)

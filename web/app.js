@@ -28,7 +28,8 @@ const paths={
   pin:'M12 17v5M9 4h6l-1 6 3 3H7l3-3z',
   refresh:'M21 12a9 9 0 1 1-2.64-6.36L21 8 M21 3v5h-5',
   sun:'M12 4V2m0 20v-2M4.93 4.93 3.51 3.51m16.98 16.98-1.42-1.42M2 12h2m16 0h2M4.93 19.07l-1.42 1.42M20.49 3.51l-1.42 1.42M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
-  moon:'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z'
+  moon:'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z',
+  globe:'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M2 12h20 M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z'
 }
 function icon(name,size=17) {
   const i=el('i')
@@ -933,6 +934,7 @@ function tree() {
             const taught=ch.messages.some(m=>m.role==='assistant'&&['teach','teachPart','teachPage'].includes(m.task))
             add(ch,host,null,{sec,idx,code,taught,groupKey})
           } else {
+            const vDone=!!Study.isSectionChecked?.(n,sec)
             const vRow=el('div','row untaughtRow'+(Study.isJustMoved?.('sec:'+sec.id)?' justMovedRow':''))
             const disp=Study.cleanSectionTitle?Study.cleanSectionTitle(sec.title||'',code):String(sec.title||'')
             vRow.dataset.topicId=n.id
@@ -945,7 +947,8 @@ function tree() {
               e.preventDefault();e.stopPropagation()
               Study.openSectionMenu?.({x:e.clientX,y:e.clientY},n,sec)
             }
-            const vb=button('book',disp,()=>Study.viewSection(n,sec.id),'open',code+' '+sec.title+'（可拖动排序或右键移动）')
+            const vb=button(vDone?'check':'book',disp,()=>Study.viewSection(n,sec.id),'open',code+' '+sec.title+'（可拖动排序或右键移动）')
+            if(vDone&&vb.firstChild) vb.firstChild.classList.add('done')
             const labelEl=vb.querySelector('.ellipsis')
             if(labelEl) vb.insertBefore(el('span','secIdx',code),labelEl)
             if(sec.important) vb.append(el('em','secStarDot','★'))
@@ -1389,6 +1392,8 @@ function render() {
   if(Number.isFinite(savedDrawerPx)&&savedDrawerPx>=180) work.style.setProperty('--drawer-width',Math.min(420,Math.round(savedDrawerPx))+'px')
   else work.style.removeProperty('--drawer-width')
   const activeDrawerPx=outlineOpen?(Number.isFinite(savedDrawerPx)&&savedDrawerPx>=180?Math.min(420,Math.round(savedDrawerPx)):218):0
+  let reusedLearning=false
+  let prevLeftScrollTop=null
   if(root.study) {
     // Keep left material reader at a stable pixel width so toggling or dragging right 目录 never rescales PDF canvases!
     const workW=work.clientWidth||Math.max(820,innerWidth-250)
@@ -1404,6 +1409,8 @@ function render() {
     const oldResizer=work.querySelector(':scope > .studyResizer')
     // Preserve mounted left PDF/material reader untouched when only the right pane changed — 0px twitch!
     if(oldLearning&&oldResizer&&Study.canReusePanel(root,oldLearning)) {
+      reusedLearning=true
+      prevLeftScrollTop=oldLearning.querySelector('.studyBody')?.scrollTop??null
       Study.syncNavInPlace(root,oldLearning)
       while(oldResizer.nextSibling) oldResizer.nextSibling.remove()
       work.append(pane(draft?null:active(),!!(side||draft)))
@@ -1465,8 +1472,24 @@ function render() {
     }
     work.append(dResizer,outlineDrawer(root,active()))
   }
-    document.querySelectorAll('.scroll').forEach(e=>{
-    e.scrollTop=positions.get(e.dataset.node)||0
+  // Suppress scroll-sync across programmatic scrollTop restoration so async native `scroll` events
+  // dispatched on newly mounted `.scroll` containers never yank the left material reader to a wrong slide!
+  if(root.study&&view==='read') Study.suppressScrollSync?.(root,reusedLearning?450:320)
+  document.querySelectorAll('.scroll').forEach(e=>{
+    const savedTop=positions.get(e.dataset.node)||0
+    e.scrollTop=savedTop
+    if(savedTop>0&&e.scrollTop<savedTop-2) {
+      let userMoved=false
+      const markUser=()=>{userMoved=true}
+      for(const ev of ['wheel','pointerdown','touchstart','keydown']) e.addEventListener(ev,markUser,{passive:true,once:true})
+      const restoreLater=()=>{
+        if(userMoved||!e.isConnected) return
+        if(root.study&&view==='read') Study.suppressScrollSync?.(root,320)
+        e.scrollTop=savedTop
+      }
+      requestAnimationFrame(restoreLater)
+      setTimeout(restoreLater,120)
+    }
     if(prior?.id===e.dataset.node) {
       const field=e.parentElement.querySelector('textarea')
       const mode=e.parentElement.querySelector('.picker')
@@ -1475,6 +1498,10 @@ function render() {
       field.setSelectionRange(prior.start,prior.end)
     }
   })
+  if(reusedLearning&&prevLeftScrollTop!=null) {
+    const leftBody=work.querySelector(':scope > .learning > .studyBody')
+    if(leftBody&&Math.abs(leftBody.scrollTop-prevLeftScrollTop)>1) leftBody.scrollTop=prevLeftScrollTop
+  }
   if(root.study&&view==='read') Study.bindScrollSync?.(root)
 }
 // Decorate code blocks with language badge + 1-click copy WITHOUT adding any text nodes inside `.text`,
@@ -2131,7 +2158,10 @@ function pane(n,right) {
     if(n) tools.append(archiveButton(n))
     if(n) tools.append(
       button('note','',()=>editTakeaway(n),n.takeaway?'done tag':'',n.takeaway?'修改分支结论':'记录分支结论'),
-      button('check','',()=>{n.done=!n.done;render();save()},n.done?'done tag':'',n.done?'标为待学习':'标为已学会'),
+      button('check','',()=>{
+        if(root.study&&n.chapter) Study.toggleSectionChecked?.(root,n.chapter,!n.done)
+        else {n.done=!n.done;render();save()}
+      },n.done?'done tag':'',n.done?'标为待学习':'标为已学会'),
       button('expand','',()=>openNode(n,true),'','在主栏阅读')
     )
     tools.append(button('close','',()=>openNode(center,true),'','关闭侧栏'))
@@ -2277,6 +2307,7 @@ function pane(n,right) {
       msg.append(ut)
     }
     if(root.study) Study.message(msg,n,m)
+    if(m.sources?.length) msg.append(webSourcesStrip(m.sources))
     if(m.tools?.length) msg.append(toolsUsed(m.tools))
     const links=el('div','links')
     for(const t of children(n).filter(t=>t.anchor.mid===m.id)) {
@@ -2460,7 +2491,7 @@ function bottom(n) {
   const scroll=[...document.querySelectorAll('.scroll')].find(s=>s.dataset.node===n.id)
   if(scroll) scroll.scrollTop=scroll.scrollHeight
 }
-const names={codex:'Codex 订阅',claude:'Claude 订阅',agy:'Antigravity 订阅',dsh:'DeepSeek API',api:'API Key',manual:'手动记录'}
+const names={codex:'Codex 订阅',claude:'Claude 订阅',agy:'Antigravity 订阅',workbuddy:'WorkBuddy 本地额度',dsh:'DeepSeek API',api:'API Key',manual:'手动记录'}
 const detected={}
 let apiConfig, harnessInfo=null
 function syncSavedKeyModels() {
@@ -2489,6 +2520,7 @@ async function loadConfig() {
     harnessInfo=await api('harness','api','').catch(()=>null)
     apiConfig=(await api('status','api')).config
     keyStatus=(await api('keys','api')).keys
+    searchStatus=(await api('search-config','api').catch(()=>null))?.config||searchStatus
     syncSavedKeyModels()
     // Migrate legacy direct API or removed DSH selection cleanly to bundled Codex CLI / Claude CLI
     if(prefs.engine==='api'||prefs.engine==='dsh') {
@@ -2536,18 +2568,40 @@ async function api(route,engine,body='',thread,signal,source,extra={}) {
 const prefs=(()=>{try{return JSON.parse(localStorage.getItem('forklearn-prefs'))||{}}catch{return {}}})()
 prefs.models||={}
 const savePrefs=()=>{try{localStorage.setItem('forklearn-prefs',JSON.stringify(prefs))}catch{}}
-const tooled=['codex','claude','agy']
-const subscriptionEngines=['claude','codex','agy']
+const tooled=['codex','claude','agy','workbuddy']
+const subscriptionEngines=['claude','codex','agy','workbuddy']
 // Platforms whose own agent can run on an API key instead of the user's sign-in.
 const keyed={codex:'openai',claude:'anthropic'}
 let keyStatus={}
+let searchStatus={provider:'auto',hasKey:false,base:'',maxResults:5,remembered:false}
+function webSourcesStrip(sources) {
+  const wrap=el('div','webSourcesBox')
+  const head=el('div','webSourcesHead',icon('globe',13),el('span','','联网参考来源（'+sources.length+'）'))
+  const list=el('div','webSourcesList')
+  for(const src of sources.slice(0,8)) {
+    const url=String(src?.url||'').trim()
+    if(!/^https?:\/\//i.test(url)) continue
+    const a=el('a','webSourceChip')
+    a.href=url
+    a.target='_blank'
+    a.rel='noopener noreferrer'
+    a.title=(src.title||url)+(src.snippet?'\n'+src.snippet:'')
+    a.append(
+      el('span','webSourceTitle',F.cut(src.title||src.domain||url,32)),
+      ...(src.domain?[el('span','webSourceDomain',src.domain)]:[])
+    )
+    list.append(a)
+  }
+  wrap.append(head,list)
+  return wrap
+}
 prefs.auth||={}
 // An engine runs on an API key only when chosen through the picker's API Key source.
 const authOf=engine=>keyed[engine]&&prefs.auth[engine]==='key'?'key':'account'
 const authHeader=engine=>authOf(engine)==='key'?{'X-ForkLearn-Auth':'key'}:{}
 const effortNames={none:'不思考',off:'关闭',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最高'}
 const modelLists={}
-const vendorOf=m=>m.vendor||(/^claude|^(opus|sonnet|haiku)$/i.test(m.id)?'Claude':/^gemini-pro-orchestrator/i.test(m.id)?'Orchestrator':/^gemini/i.test(m.id)?'Gemini':/^(gpt|o\d|codex)/i.test(m.id)?'OpenAI':'其他')
+const vendorOf=m=>m.vendor||(/^claude|^(opus|sonnet|haiku)$/i.test(m.id)?'Claude':/^gemini-pro-orchestrator/i.test(m.id)?'Orchestrator':/^gemini/i.test(m.id)?'Gemini':/^(gpt|o\d|codex)/i.test(m.id)?'OpenAI':/^(hy\d|hunyuan)/i.test(m.id)?'混元':/^deepseek/i.test(m.id)?'DeepSeek':/^glm/i.test(m.id)?'智谱 GLM':/^kimi/i.test(m.id)?'Kimi':'其他')
 function loadModels(engine,refresh=false) {
   if(!tooled.includes(engine)) return Promise.resolve([])
   const slot=engine+'@'+authOf(engine)
@@ -2624,8 +2678,8 @@ function option(title,sub,on,pick,cls='') {
 const menuTitle=text=>el('div','menuTitle',text)
 // Sources come first, models second. "API Key" is a source of its own: the user picks
 // which agent runs it, the API format, enters the key, then picks a model.
-const sources=['codex','claude','agy','apikey','manual'].map(key=>({key,engine:key,name:key==='apikey'?'API Key':names[key]}))
-const engineShort={codex:'Codex',claude:'Claude',agy:'Antigravity',manual:'手动'}
+const sources=['codex','claude','agy','workbuddy','apikey','manual'].map(key=>({key,engine:key,name:key==='apikey'?'API Key':names[key]}))
+const engineShort={codex:'Codex',claude:'Claude',agy:'Antigravity',workbuddy:'WorkBuddy',manual:'手动'}
 const keyAgents={codex:'Codex CLI（默认）',claude:'Claude Code CLI'}
 const API_WIRE_FORMATS=[
   ['anthropic','Anthropic Messages (/v1/messages)'],
@@ -2648,7 +2702,7 @@ function resolveActiveEngine() {
   if(prefs.engine&&prefs.engine!=='manual') return prefs.engine
   if(keyStatus.openai?.set) return 'codex'
   if(keyStatus.anthropic?.set) return 'claude'
-  for(const e of ['codex','claude','agy']) if(detected[e]==='ready') return e
+  for(const e of ['codex','claude','agy','workbuddy']) if(detected[e]==='ready') return e
   throw Error('请先配置 API Key 或登录助手')
 }
 const keychainNote='记住密钥（系统加密保存）'
@@ -2759,7 +2813,7 @@ function enginePicker(initial) {
         box.append(el('div','menuGuideTitle',st==='missing'?names[engine]+' 未安装':names[engine]+' 未登录'))
         if(errMsg) box.append(el('div','menuGuideErr',errMsg))
         const actRow=el('div','menuGuideActs')
-        if(st==='missing'&&(engine==='claude'||engine==='codex')) {
+        if(st==='missing'&&(engine==='claude'||engine==='codex'||engine==='agy'||engine==='workbuddy')) {
           const instBtn=button(null,'安装 CLI',async()=>{
             instBtn.disabled=true;instBtn.textContent='安装中…'
             try {
@@ -2770,7 +2824,7 @@ function enginePicker(initial) {
           },'primary miniGuideBtn')
           actRow.append(instBtn)
         } else if(st!=='missing') {
-          const webLoginBtn=button(null,'浏览器登录',()=>triggerBrowserLogin(engine,webLoginBtn,()=>draw()),'primary miniGuideBtn')
+          const webLoginBtn=button(null,engine==='workbuddy'?'微信登录':'浏览器登录',()=>triggerBrowserLogin(engine,webLoginBtn,()=>draw(),engine==='workbuddy'?{method:'internal'}:{}),'primary miniGuideBtn')
           actRow.append(webLoginBtn)
         }
         actRow.append(
@@ -2912,7 +2966,8 @@ const isWinClient=/Win/i.test(navigator.platform||navigator.userAgent||'')
 const LOGIN_GUIDES={
   codex:{cmd:'codex login',installCmd:'npm i -g @openai/codex'},
   claude:{cmd:'claude auth login',installCmd:'npm i -g @anthropic-ai/claude-code'},
-  agy:{cmd:'agy login',installCmd:isWinClient?'irm https://antigravity.google/cli/install.ps1 | iex':'curl -fsSL https://antigravity.google/cli/install.sh | bash'}
+  agy:{cmd:'agy login',installCmd:isWinClient?'irm https://antigravity.google/cli/install.ps1 | iex':'curl -fsSL https://antigravity.google/cli/install.sh | bash'},
+  workbuddy:{cmd:'codebuddy',installCmd:'npm i -g @tencent-ai/codebuddy-code'}
 }
 
 function settings(tab='agents',focusEngine='') {
@@ -2945,7 +3000,8 @@ async function triggerBrowserLogin(engine,btnEl,onReady,opts={}) {
   delete modelLists[engine+'@account']
   if(btnEl) {btnEl.disabled=true;btnEl.textContent='正在打开…'}
   try {
-    const res=await api('login',engine)
+    const loginPayload=opts?.method?JSON.stringify({method:opts.method}):''
+    const res=await api('login',engine,loginPayload)
     const loginId=res?.loginId||''
     if(res?.url) window.open(res.url,'_blank','noopener,noreferrer')
     if(btnEl) btnEl.textContent='等待授权…'
@@ -3027,7 +3083,7 @@ function buildSubscriptionRows({onPickEngine=null,focusEngine=''}={}) {
     const drawActions=()=>{
       actionHost.replaceChildren()
       cmdCode.textContent=(curStatus==='missing'&&g.installCmd)?g.installCmd:g.cmd
-      if(curStatus==='missing'&&(engine==='claude'||engine==='codex'||engine==='agy')) {
+      if(curStatus==='missing'&&(engine==='claude'||engine==='codex'||engine==='agy'||engine==='workbuddy')) {
         const instBtn=button(null,'安装 CLI',async()=>{
           instBtn.disabled=true;instBtn.textContent='安装中…'
           try {
@@ -3043,9 +3099,17 @@ function buildSubscriptionRows({onPickEngine=null,focusEngine=''}={}) {
         }
         const reBtn=button(null,'重登',()=>triggerBrowserLogin(engine,reBtn,()=>refresh(),{relogin:true}),'border')
         actionHost.append(reBtn)
+        if(engine==='workbuddy') {
+          const intlBtn=button(null,'国际站',()=>triggerBrowserLogin(engine,intlBtn,()=>refresh(),{relogin:true,method:'external'}),'border')
+          actionHost.append(intlBtn)
+        }
       } else if(curStatus!=='missing') {
-        const webBtn=button(null,'浏览器登录',()=>triggerBrowserLogin(engine,webBtn,()=>refresh()),'primary')
+        const webBtn=button(null,engine==='workbuddy'?'微信登录':'浏览器登录',()=>triggerBrowserLogin(engine,webBtn,()=>refresh(),engine==='workbuddy'?{method:'internal'}:{}),'primary')
         actionHost.append(webBtn)
+        if(engine==='workbuddy') {
+          const intlBtn=button(null,'国际站',()=>triggerBrowserLogin(engine,intlBtn,()=>refresh(),{method:'external'}),'border')
+          actionHost.append(intlBtn)
+        }
       }
       const refBtn=button(null,'刷新',async()=>{
         refBtn.disabled=true
@@ -3250,10 +3314,103 @@ function buildUnifiedApiKeyForm({submitLabel='保存',backLabel='',onBack=null,o
   return card
 }
 
+function buildWebSearchSettingsCard() {
+  const card=el('div','keyCard webSearchSettingsCard')
+  card.id='web-search-settings'
+  const st=searchStatus||{provider:'auto',hasKey:false,base:'',maxResults:5,remembered:false}
+  const provSel=el('select')
+  const provDefs=[
+    ['auto','自动（免配置）'],
+    ['native','服务商原生联网'],
+    ['bocha','博查 Bocha'],
+    ['tavily','Tavily'],
+    ['serper','Serper (Google)'],
+    ['brave','Brave'],
+    ['searxng','自定义 SearXNG']
+  ]
+  for(const [val,lbl] of provDefs) {
+    const o=el('option','',lbl)
+    o.value=val
+    o.selected=(st.provider||'auto')===val
+    provSel.append(o)
+  }
+  const keyIn=el('input')
+  keyIn.type='password'
+  keyIn.autocomplete='off'
+  keyIn.placeholder=st.hasKey?'已保存，留空沿用':'API Key'
+  const baseIn=el('input')
+  baseIn.placeholder='https://searx.example.com'
+  baseIn.value=st.base||''
+  const remember=el('input')
+  remember.type='checkbox'
+  remember.checked=st.remembered!==false
+  const keep=el('label','remember',remember,keychainNote)
+  const hint=el('p','small')
+  const setHint=(text,bad=false)=>{hint.textContent=text;hint.className=bad?'error':'small';hint.hidden=!text}
+
+  const form=el('div','apiForm')
+  const mkField=(labelText,inputEl)=>{
+    const w=el('label','apiField',el('span','',labelText),inputEl)
+    form.append(w)
+    return w
+  }
+  mkField('搜索引擎',provSel)
+  const keyWrap=mkField('搜索 API Key',keyIn)
+  const baseWrap=mkField('接口地址',baseIn)
+  form.append(keep)
+
+  const syncFields=()=>{
+    const p=provSel.value
+    const needsKey=['bocha','tavily','serper','brave'].includes(p)
+    const needsBase=p==='searxng'
+    keyWrap.hidden=!needsKey&&!needsBase
+    keyWrap.querySelector('span').textContent=needsBase?'Token（可选）':'搜索 API Key'
+    baseWrap.hidden=!needsBase
+    keep.hidden=!needsKey&&!needsBase
+    setHint('')
+  }
+  provSel.onchange=syncFields
+  syncFields()
+
+  const buildPayload=()=>({
+    provider:provSel.value,
+    key:keyIn.value.trim(),
+    reuseSaved:!!st.hasKey&&!keyIn.value.trim(),
+    base:baseIn.value.trim(),
+    maxResults:5,
+    remember:remember.checked
+  })
+  const testBtn=button(null,'测试搜索',async()=>{
+    testBtn.disabled=true
+    setHint('测试中…')
+    try {
+      const res=await api('search-config','api',JSON.stringify({action:'test',config:buildPayload()}))
+      if(res.note) setHint(res.note)
+      else if(res.ok) setHint(`测试成功：命中 ${res.count} 条结果`)
+      else setHint(res.error||'未检索到结果',true)
+    } catch(err) { setHint(err.message,true) }
+    finally { testBtn.disabled=false }
+  },'border')
+  const saveBtn=button(null,'保存',async()=>{
+    saveBtn.disabled=true
+    try {
+      const res=await api('search-config','api',JSON.stringify({config:buildPayload()}))
+      searchStatus=res.config||searchStatus
+      notice('已保存搜索设置')
+      setHint('')
+    } catch(err) { setHint(err.message,true) }
+    finally { saveBtn.disabled=false }
+  },'border')
+  const actions=el('div','actions',testBtn,saveBtn)
+  card.append(el('div','settingsCardTitle',el('strong','','联网搜索')),form,hint,actions)
+  return card
+}
+
 function keysPage() {
   const card=buildUnifiedApiKeyForm({submitLabel:'保存'})
+  const searchCard=buildWebSearchSettingsCard()
   dialog.addEventListener('close',()=>{for(const i of document.querySelectorAll('.keyCard input[type=password]')) i.value=''},{once:true})
-  return [card]
+  return [card,searchCard]
 }
 
 async function exportDiagnosticsFile() {
@@ -3571,12 +3728,21 @@ function homeView() {
   const mode=enginePicker(preferred(null))
   const pick={workspace:{mode:prefs.mode==='all'?'all':'ask'}}
   const approval=approvalChip(pick,()=>{prefs.mode=pick.workspace.mode;savePrefs();render()})
+  let webSearchOn=false
+  const webSearchBtn=button('globe','联网',()=>{
+    webSearchOn=!webSearchOn
+    webSearchBtn.classList.toggle('on',webSearchOn)
+    webSearchBtn.setAttribute('aria-pressed',webSearchOn?'true':'false')
+  },'chip webSearchBtn','开启联网搜索（默认关闭；右键配置搜索引擎）')
+  webSearchBtn.setAttribute('aria-pressed','false')
+  webSearchBtn.oncontextmenu=e=>{e.preventDefault();settings('keys')}
   const send=button('up','',null,'sendBtn')
   send.type='submit'
   send.title='开始'
   const refresh=()=>{
     send.disabled=!field.value.trim()
     approval.hidden=!tooled.includes(mode.value)||authOf(mode.value)==='key'
+    webSearchBtn.hidden=local||mode.value==='manual'
     field.style.height='auto'
     field.style.height=Math.min(Math.max(field.scrollHeight,84),280)+'px'
   }
@@ -3597,10 +3763,12 @@ function homeView() {
     if($('#search')) $('#search').value=''
     openNode(root)
     if(engine==='manual') return manual(root)
-    run(root,F.route({...root,messages:[]},engine,q,{workspace:root.workspace,...(authOf(engine)==='key'?{tools:false}:{})}),engine)
+    const homePlan=F.route({...root,messages:[]},engine,q,{workspace:root.workspace,...(authOf(engine)==='key'?{tools:false}:{})})
+    if(webSearchOn) {homePlan.webSearch=true;homePlan.searchQuery=q}
+    run(root,homePlan,engine)
   }
   const bar=el('div','toolbar'), left=el('div','left'), right=el('div','right')
-  left.append(approval)
+  left.append(approval,webSearchBtn)
   right.append(mode,send)
   bar.append(left,right)
   form.append(field,bar)
@@ -3809,6 +3977,10 @@ async function dispatchFollowUpItem(n,item) {
     ...followUpStudyRouteOpts(root,n,engine,!!item.fresh)
   })
   if(root?.study) Study.prepare(root,n,item.text,plan,!!item.minimal)
+  if(item.webSearch) {
+    plan.webSearch=true
+    plan.searchQuery=item.searchQuery||item.text
+  }
   if(plan.kind==='blocked') {
     inputs.set(n.id,item.text)
     notice('排队追问无法自动发送：'+(plan.reason||'原会话不可接续')+'，已放回输入框')
@@ -3918,6 +4090,15 @@ function composer(n) {
   const mode=enginePicker(preferred(n||center))
   const root=chain(n||center)[0], ws=workspaceOf(n||center)
   const approval=approvalChip(root,()=>render())
+  let webSearchOn=false
+  const webSearchBtn=button('globe','联网',()=>{
+    webSearchOn=!webSearchOn
+    webSearchBtn.classList.toggle('on',webSearchOn)
+    webSearchBtn.setAttribute('aria-pressed',webSearchOn?'true':'false')
+    refresh()
+  },'chip webSearchBtn','开启联网搜索：提问时自动检索外部资料并附来源链接（默认关闭；右键配置搜索引擎）')
+  webSearchBtn.setAttribute('aria-pressed','false')
+  webSearchBtn.oncontextmenu=e=>{e.preventDefault();settings('keys')}
   let minimal=!n&&!!draft?.minimalDefault, fresh=false
   let useBrief=!root.study&&!!root.brief?.trim()&&!n?.thread&&!following
   let usePins=false
@@ -3950,6 +4131,7 @@ function composer(n) {
     const busyNow=!!n&&pending.has(n)
     destination(where,plan,following,standalone,()=>{standalone=!standalone;refresh()})
     approval.hidden=!tooled.includes(mode.value)||authOf(mode.value)==='key'||plan.kind==='blocked'
+    webSearchBtn.hidden=local||mode.value==='manual'||plan.kind==='blocked'||(following&&!standalone)
     send.classList.toggle('isQueueSend',busyNow)
     send.title=n?(busyNow?'加入排队（本轮回答结束后自动发送）':'发送'):'追问'
     send.disabled=!field.value.trim()||plan.kind==='blocked'
@@ -3965,7 +4147,7 @@ function composer(n) {
     }
   }
   const bar=el('div','toolbar'), left=el('div','left'), right=el('div','right')
-  left.append(approval)
+  left.append(approval,webSearchBtn)
   right.append(mode,send)
   bar.append(left,right)
   if(root.study&&n?.chapter) {
@@ -4012,6 +4194,8 @@ function composer(n) {
         fresh,
         useBrief,
         usePins,
+        webSearch:webSearchOn,
+        searchQuery:q,
         createdAt:Date.now()
       })) {
         field.value=''
@@ -4046,6 +4230,11 @@ function composer(n) {
       if(n?.chapter) Study.clearFocusAsk?.(root)
     }
     target.preferred=engine
+    if(webSearchOn&&engine!=='manual') {
+      plan.webSearch=true
+      const secCtx=root?.study?(Study.nodeSection?.(root,target,nodes)?.title||root.title||''):''
+      plan.searchQuery=(secCtx&&q.length<28&&!q.includes(secCtx))?(secCtx+' '+q):q
+    }
     inputs.delete(key)
     openNode(target,n===center)
     bottom(target)
@@ -4120,16 +4309,44 @@ function manual(n,prompt=n.messages.at(-1).studyPrompt||F.prompt(nodes,n)) {
   })
   field.focus()
 }
-function answer(n,text,author,tools) {
+function isNodeShownInWorkspace(n) {
+  if(!n||!center) return false
+  const root=chain(n)[0]
+  if(view==='map') return root===chain(active())[0]
+  if(n===center||n===side||n===active()) return true
+  // Topic root overview pane lists every chapter's live taught/quiz state
+  if(center.study&&root===center) return true
+  // Practice / exam-bank pane reflects background quiz/exam additions for the same topic
+  if(center.practice&&root===chain(center)[0]&&(n.practice||n.chapter)) return true
+  return false
+}
+function refreshNodeView(n,{scrollToBottom=false}={}) {
+  if(isNodeShownInWorkspace(n)) {
+    render()
+    if(scrollToBottom) bottom(n)
+    return true
+  }
+  tree()
+  const root=n?chain(n)[0]:null
+  if(root?.study) {
+    Study.syncGlobalProgress?.(root)
+    Study.syncChapterHeaderInPlace?.(root)
+    Study.refreshOutlineIfOpen?.(root)
+  }
+  return false
+}
+function answer(n,text,author,tools,sources) {
   const m=F.message('assistant',text.trim().replace(/\r\n?/g,'\n'),author)
   const prevUser=n.messages.at(-1)
   if(chain(n)[0].study) Object.assign(m,{refs:prevUser?.refs,task:prevUser?.task,...(prevUser?.targetCount?{targetCount:prevUser.targetCount}:{})})
   if(tools?.length) m.tools=tools.slice(-50).map(({title,kind,status,decision})=>({title,kind,status,decision}))
+  if(Array.isArray(sources)&&sources.length) {
+    m.sources=sources.slice(0,8).map(s=>({title:String(s.title||''),url:String(s.url||''),domain:String(s.domain||''),...(s.snippet?{snippet:String(s.snippet).slice(0,200)}:{})})).filter(s=>/^https?:\/\//i.test(s.url))
+  }
   n.messages.push(m)
   if(chain(n)[0].study) Study.answered(n,m)
   save()
-  render()
-  bottom(n)
+  refreshNodeView(n,{scrollToBottom:true})
   setTimeout(()=>{if(nodes.includes(n)&&!pending.has(n)&&!n.error&&!n._stitching) drainFollowUpQueue(n)},0)
 }
 let progressTicker=0
@@ -4165,8 +4382,7 @@ async function run(n,plan,engine) {
   const initAct=()=>({tools:new Map(),asks:new Map(),engine,startedAt:Date.now(),phase:'connecting',tokens:0,thinkTokens:0,chars:0,thinkChars:0,quizLines:0,text:'',retryAttempt:0})
   activity.set(n,initAct())
   ensureProgressTicker()
-  render()
-  bottom(n)
+  refreshNodeView(n,{scrollToBottom:true})
   const maxRetries=2
   let lastErr=null
   let bestQuizData=null, bestQuizCount=0
@@ -4201,7 +4417,7 @@ async function run(n,plan,engine) {
       pending.delete(n)
       n.thread=finalData.thread
       n.preferred=engine
-      answer(n,finalData.answer,finalData.thread?.model||(plan.source?names[engine]:engineLabel(engine)),used(activity.get(n)))
+      answer(n,finalData.answer,finalData.thread?.model||(plan.source?names[engine]:engineLabel(engine)),used(activity.get(n)),finalData.sources)
       activity.delete(n)
       if(!finalData.thread&&!finalData.native) notice('回答已保存，未取得原生会话编号。')
       return
@@ -4241,15 +4457,14 @@ async function run(n,plan,engine) {
     const note=partial?(partial+'\n\n*（已中断，转而回答后续追问）*'):'*（已中断，转而回答后续追问）*'
     n.messages.push(F.message('assistant',note,engineLabel(engine)))
     save()
-    render()
+    refreshNodeView(n)
     dispatchFollowUpItem(n,interruptItem)
     return
   }
   activity.delete(n)
   pending.delete(n)
   n.error=controller.signal.aborted?'已停止请求':(lastErr?.message||'生成失败')
-  render()
-  bottom(n)
+  refreshNodeView(n,{scrollToBottom:true})
   save()
 }
 // Study actions ("讲这一节" and the like) send at once: the short line shows in the node,
@@ -4265,14 +4480,14 @@ function generate(target,{display,prompt,refs=[],images=[],visualTargets=[],task
   target.messages.push(Object.assign(F.message('user',display),{refs,task,studyPrompt:prompt,...(imgList.length?{images:imgList}:{}),...(vTargets.length?{visualTargets:vTargets}:{}),...(targetCount>0?{targetCount}:{})}))
   const root=chain(target)[0]
   const plan=F.route(target,engine,display,{workspace:workspaceOf(target),fresh,...(root?.study?{tools:!!useTools,readOnly:!!useTools}:{})})
-  if(plan.kind==='blocked') {target.error=plan.reason;open?openNode(target,true):render();save();return false}
+  if(plan.kind==='blocked') {target.error=plan.reason;if(open) openNode(target,true);else refreshNodeView(target);save();return false}
   plan.prompt=prompt
   if(defaultEffort) plan.defaultEffort=defaultEffort
   if(imgList.length) plan.images=imgList
   target.preferred=engine
-  // A background action (grading one answer) runs without leaving the page the student is on.
+  // A background action (grading one answer, pre-generating another section) runs without disturbing the page the student is reading.
   if(open) {openNode(target,true);bottom(target)}
-  else {render();save()}
+  else {refreshNodeView(target);save()}
   let done=Promise.resolve()
   if(engine==='manual') manual(target,prompt)
   else done=run(target,plan,engine)
@@ -4510,7 +4725,7 @@ async function watchedAsk(engine,prompt,signal,extra,{reachMs=20000,startMs=4500
     const response=await call('/api/ask',{method:'POST',headers,body:prompt,signal:ctl.signal})
     if(!response.ok) throw await failure(response)
     // Claude Code, Codex and the direct API report as soon as they start; agy and dsh only once they write.
-    if(['claude','codex','api'].includes(engine)) arm(startMs,'助手没有启动')
+    if(['claude','codex','workbuddy','api'].includes(engine)) arm(startMs,'助手没有启动')
     else arm(idleMs,'模型服务长时间没有输出')
     const reader=response.body.pipeThrough(new TextDecoderStream()).getReader()
     let buf='',result
@@ -4551,6 +4766,7 @@ async function stream(n,engine,plan,signal) {
   const headers={'Content-Type':'text/plain;charset=UTF-8','X-ForkLearn-Agent':engine,'X-ForkLearn-Mode':sendMode,
     'X-ForkLearn-Stream':'1','X-ForkLearn-Tree':root.id,'X-ForkLearn-Scope':n.id,
     ...(root?.study&&plan.tools?{'X-ForkLearn-Study-Tools':'1'}:{}),
+    ...(plan.webSearch?{'X-ForkLearn-Web-Search':'1',...(plan.searchQuery?{'X-ForkLearn-Search-Query':encodeURIComponent(String(plan.searchQuery).slice(0,180))}:{})}:{}),
     ...(Array.isArray(plan.images)&&plan.images.length?{'X-ForkLearn-Images':JSON.stringify(plan.images)}:{}),
     ...tuning(engine,plan)}
   if(plan.effort&&tooled.includes(engine)) headers['X-ForkLearn-Effort']=plan.effort
@@ -4606,6 +4822,10 @@ async function stream(n,engine,plan,signal) {
           if(Number.isFinite(e.quizLines)) state.quizLines=e.quizLines
           if(e.reset) state.text=''
           if(typeof e.delta==='string'&&e.delta) state.text+=e.delta
+        } else if(e.type==='search'&&state) {
+          state.search=e
+          if(e.status==='searching'||e.status==='native') state.phase='searching'
+          else if(state.phase==='searching') state.phase='thinking'
         } else if(e.type==='tool') state.tools.set(e.id,{...state.tools.get(e.id),...e})
         else if(e.type==='permission') {
           state.asks.set(e.id,e)
@@ -4784,6 +5004,9 @@ function drawActivity(n,box=document.getElementById('activity-'+n.id)) {
   } else if(state.phase==='retrying') {
     phaseText='连接波动，正在自动重试（第 '+(state.retryAttempt||1)+' 次）…'
     pct=22
+  } else if(state.phase==='searching') {
+    phaseText=state.search?.status==='native'?'已启用服务商原生联网搜索，正在检索…':'正在联网搜索「'+F.cut(state.search?.query||'',24)+'」…'
+    pct=26
   } else if(waitingPermit) {
     phaseText='等待权限确认 · '+(kinds[waitingPermit.kind]||'工具操作')
     pct=48
@@ -5984,7 +6207,10 @@ function mapView(root) {
     }
     if(ordered(n).length||count>1) acts.append(button('branch','总结此分支',()=>summarizeTree(root,'branch',n),'border'))
     acts.append(button('download','导出本路径',()=>exportMapModal(root,'path',n.id,sel.i),'border'))
-    acts.append(button('check',n.done?'标为待学习':'标为已学会',()=>{n.done=!n.done;save();tree();draw()},'border'),
+    acts.append(button('check',n.done?'标为待学习':'标为已学会',()=>{
+      if(root?.study&&n.chapter) {Study.toggleSectionChecked?.(root,n.chapter,!n.done);draw()}
+      else {n.done=!n.done;save();tree();draw()}
+    },'border'),
       button(null,n.label?'修改标签':'加标签',()=>labelNode(n,draw),'border'),
       button(null,'管理当前节点',()=>menu(n),'border'))
     detail.append(acts,el('p','small','单击选中，双击打开，拖动画布平移。方向键移动，空格折叠，D 标记已学会，F 适配，L 加标签，V 切视图。'))
@@ -5996,7 +6222,12 @@ function mapView(root) {
     if(kLow==='v') {e.preventDefault();mapMode=mapMode==='tree'?altMode:'tree';draw();return}
     if(kLow==='f'&&mapMode==='tree') {e.preventDefault();fit();return}
     if(!sel) return
-    if(kLow==='d') {e.preventDefault();sel.n.done=!sel.n.done;save();tree();draw();return}
+    if(kLow==='d') {
+      e.preventDefault()
+      if(root?.study&&sel.n.chapter) {Study.toggleSectionChecked?.(root,sel.n.chapter,!sel.n.done);draw()}
+      else {sel.n.done=!sel.n.done;save();tree();draw()}
+      return
+    }
     if(kLow==='l') {e.preventDefault();return labelNode(sel.n,draw)}
     if(e.key==='Enter') return openTurn(turnsOf(sel.n)[sel.i])
     if(mapMode!=='tree') return
@@ -6259,10 +6490,21 @@ function syncThemeButton() {
   b.replaceChildren(icon(dark?'sun':'moon',15))
   b.title=dark?'切换到浅色模式':'切换到深色模式'
 }
+function syncFontSizeButtons() {
+  const dec=$('#fontDecBtn'), inc=$('#fontIncBtn'), ux=window.ForkLearnUX
+  if(!ux?.getReadingFontSize) return
+  const sz=ux.getReadingFontSize(), min=ux.MIN_FONT_SIZE||12, max=ux.MAX_FONT_SIZE||24
+  if(dec) {dec.disabled=sz<=min;dec.title=`缩小字号（当前 ${sz}px）`}
+  if(inc) {inc.disabled=sz>=max;inc.title=`放大字号（当前 ${sz}px）`}
+}
+window.ForkLearnUX?.onFontSizeChange?.(syncFontSizeButtons)
+syncFontSizeButtons()
 const actions={
   new:()=>topicTab?Study.create():newChat(),history:()=>historyPicker(),assistants:()=>settings(),
   import:importDialog,export:()=>exportMenu($('[data-act=export]')),menu:()=>menu(),help,
   theme:()=>{window.ForkLearnUX?.toggleThemeQuick?.();syncThemeButton()},
+  fontDec:()=>{const sz=window.ForkLearnUX?.stepReadingFontSize?.(-1);if(sz)notice('字号 '+sz+'px')},
+  fontInc:()=>{const sz=window.ForkLearnUX?.stepReadingFontSize?.(1);if(sz)notice('字号 '+sz+'px')},
   outline:()=>{if(!center)return;outlineOpen=!outlineOpen;render()},
   map:()=>{view=view==='map'?'read':'map';if(view==='map'&&active())mapSel=lastKey(active());render()},
   cancel:()=>{if(mandatoryUpdateActive) return;dialog.close();onDialogClosed()},
@@ -6339,6 +6581,19 @@ document.onkeydown=e=>{
     const root=cur?chain(cur)[0]:null
     if(root?.study&&Study.undoOutlineMove?.(root)) {
       e.preventDefault()
+    }
+  }
+  if(e.altKey&&!e.metaKey&&!e.ctrlKey&&!e.target.matches?.('input,textarea,select,[contenteditable]')) {
+    const ux=window.ForkLearnUX
+    if(ux?.stepReadingFontSize&&(e.code==='Equal'||e.key==='='||e.key==='+')) {
+      e.preventDefault()
+      notice('讲解与阅读字号：'+ux.stepReadingFontSize(1)+'px')
+    } else if(ux?.stepReadingFontSize&&(e.code==='Minus'||e.key==='-')) {
+      e.preventDefault()
+      notice('讲解与阅读字号：'+ux.stepReadingFontSize(-1)+'px')
+    } else if(ux?.resetReadingFontSize&&(e.code==='Digit0'||e.key==='0')) {
+      e.preventDefault()
+      notice('讲解与阅读字号已恢复默认（'+ux.resetReadingFontSize()+'px）')
     }
   }
 }

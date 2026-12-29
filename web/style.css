@@ -1,4 +1,4 @@
-:root{--ink:#202d2c;--muted:#697572;--line:#e4e9e6;--green:#116651;--pale:#e1f2e9;--soft:#f7f9f7;--width:clamp(248px,18.5vw,272px);color:var(--ink);font:14px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+:root{--ink:#202d2c;--muted:#697572;--line:#e4e9e6;--green:#116651;--pale:#e1f2e9;--soft:#f7f9f7;--width:clamp(248px,18.5vw,272px);--reading-font-size:15px;--reading-line-height:1.85;color:var(--ink);font:14px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
 *{box-sizing:border-box}body{margin:0;height:100dvh;display:flex;overflow:hidden;background:#ffffff}button,input,textarea,select{font:inherit;color:inherit}
 button,i{display:inline-flex;align-items:center;justify-content:center;gap:7px;flex-shrink:0}
 button{border:0;background:none;border-radius:8px;cursor:pointer;padding:7px;color:var(--muted)}
@@ -85,11 +85,11 @@ h1{font-size:clamp(22px,2vw,30px);margin:13px 0 12px;line-height:1.4;letter-spac
 .context{background:#eff6f1;color:#396356;padding:12px 14px;align-items:start;flex-direction:column;gap:6px;border-radius:10px;margin-bottom:22px;border-left:3px solid #66a689}
 .context button{font-size:12px;color:var(--green);padding:0;background:none;max-width:100%}
 .quote{font-size:14px;line-height:1.7;max-height:115px;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}
-.msg{margin:24px 0 30px;font-size:15px}.side .msg{font-size:14px;margin:18px 0 24px}
+.msg{margin:24px 0 30px;font-size:var(--reading-font-size,15px)}.side .msg{font-size:max(12px,calc(var(--reading-font-size,15px) - 1px));margin:18px 0 24px}
 .msgHead{font-size:13px;font-weight:600;margin-bottom:11px}
 .avatar{width:24px;height:24px;color:var(--green);border-radius:7px;background:var(--pale)}
 .msgHead button{padding:4px 6px;font-size:12px;font-weight:400}
-.msg>.text,.quote.text{line-height:1.9;overflow-wrap:anywhere;white-space:pre-wrap;tab-size:2}
+.msg>.text,.quote.text{line-height:var(--reading-line-height,1.85);overflow-wrap:anywhere;white-space:pre-wrap;tab-size:2}
 .user .text{background:#f3f5f4;border-radius:13px 3px 13px 13px;padding:11px 16px;line-height:1.75;width:fit-content;max-width:94%;margin-left:auto}
 .side .user .text{background:#e6f2ec}
 code,pre{font: .9em/1.75 ui-monospace,SFMono-Regular,Consolas,monospace}
@@ -999,3 +999,25 @@ dialog[data-mandatory="1"] footer #ok{min-width:160px}
 :root[data-theme="dark"] .danger,:root[data-theme="dark"] #ok.danger{background:#b43f38;color:#ffffff}
 :root[data-theme="dark"] .danger:hover,:root[data-theme="dark"] #ok.danger:hover{background:#c94b43;color:#ffffff}
 :root[data-theme="dark"] .updateModalStatus.isError{background:#341918;color:#f39c96}
+/* Web Search toggle & source citations (Issue #2) */
+.webSearchBtn{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:8px;font-size:12px;color:var(--muted);background:var(--soft);border:1px solid var(--line);transition:background .15s,color .15s,border-color .15s}
+.webSearchBtn:hover{border-color:#98c7b5;color:var(--green)}
+.webSearchBtn.on{background:#e6f4ee;border-color:#6bc0a0;color:#0e624b;font-weight:600}
+.webSearchBtn svg{width:14px;height:14px;flex:none}
+.webSourcesBox{margin-top:10px;padding-top:8px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:5px}
+.webSourcesHead{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted)}
+.webSourcesList{display:flex;flex-wrap:wrap;gap:6px}
+.webSourceChip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:6px;background:var(--soft);border:1px solid var(--line);color:var(--ink);font-size:12px;text-decoration:none;max-width:260px}
+.webSourceChip:hover{border-color:var(--green);color:var(--green)}
+.webSourceTitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.webSourceDomain{font-size:11px;color:var(--muted);flex:none}
+.webSearchSettingsCard{margin-top:12px}
+:root[data-theme="dark"] .webSearchBtn{background:#18231f;border-color:#2a3c35;color:#a5bab1}
+:root[data-theme="dark"] .webSearchBtn:hover{border-color:#3d7a62;color:#7de0bc}
+:root[data-theme="dark"] .webSearchBtn.on{background:#16382b;border-color:#3ca882;color:#7de0bc}
+:root[data-theme="dark"] .webSourcesBox{border-top-color:#283b34}
+:root[data-theme="dark"] .webSourceChip{background:#192520;border-color:#2c4038;color:#dce9e3}
+:root[data-theme="dark"] .webSourceChip:hover{border-color:#4fc29a;color:#7de0bc}
+/* Inline Header Reading Font Size Steppers (Issue #5) */
+.fontStepGroup{display:inline-flex;align-items:center;gap:1px}
+.fontStepGroup button{padding:5px 7px;font-size:12.5px;font-weight:600;border-radius:7px;line-height:1}

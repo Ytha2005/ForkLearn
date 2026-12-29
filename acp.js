@@ -153,7 +153,9 @@ function talk({bin,args=['acp'],cwd,id,prompt,images=[],mode='ask',modes:modeMap
       if(auth) await call('authenticate',{methodId:auth}).catch(err=>{
         throw Error(/license/i.test(err.message)?'这个账号没有可用的许可，请改用 API Key':'助手登录失败：'+err.message)})
       const opened=id
-        ? await call('session/resume',{sessionId:id,cwd,mcpServers:[]}).catch(()=>{throw Error('无法恢复会话，请从新会话开始')})
+        ? await call('session/resume',{sessionId:id,cwd,mcpServers:[]})
+            .catch(()=>call('session/load',{sessionId:id,cwd,mcpServers:[]}))
+            .catch(()=>{throw Error('无法恢复会话，请从新会话开始')})
         : await call('session/new',{cwd,mcpServers:[]})
       session=id||opened?.sessionId
       if(typeof session!=='string'||!session) throw Error('助手没有返回会话编号')
@@ -173,7 +175,9 @@ function talk({bin,args=['acp'],cwd,id,prompt,images=[],mode='ask',modes:modeMap
         const effCfg=(opened?.configOptions||[]).find(o=>o.id===ids.effort||o.category==='thought_level')
         const allowedEffs=(effCfg?.options||[]).map(o=>o.value)
         const isOff=effort==='off'||effort==='none'
-        const targetEff=(isOff&&allowedEffs.length&&!allowedEffs.includes(effort))?(allowedEffs.includes('low')?'low':''):effort
+        const targetEff=isOff
+          ?(allowedEffs.includes('disabled')?'disabled':(allowedEffs.length&&!allowedEffs.includes(effort)?(allowedEffs.includes('minimal')?'minimal':allowedEffs.includes('low')?'low':''):effort))
+          :effort
         if(targetEff) {
           await call('session/set_config_option',{sessionId:session,configId:ids.effort,value:targetEff})
             .catch(()=>{if(!isOff) throw Error('所选模型不支持这个思考强度')})
@@ -240,4 +244,99 @@ function options({bin,args=['acp'],cwd,env,auth}) {
     send({id:1,method:'initialize',params:{protocolVersion:1,clientCapabilities:{}}})
   })
 }
-module.exports={talk,options,describeCall,configIds,agentModes}
+// Probes whether an ACP-speaking CLI (such as CodeBuddy / WorkBuddy) has an active local login session.
+function probeAuth({bin,args=['--acp'],cwd,env,timeout=12000}) {
+  return new Promise(resolve=>{
+    let settled=false
+    const finish=status=>{
+      if(settled) return
+      settled=true
+      clearTimeout(timer)
+      lines.close()
+      try{child.stdin.end()}catch{}
+      killTree(child)
+      resolve(status)
+    }
+    const child=spawnCmd(bin,args,{cwd,env})
+    const lines=createInterface({input:child.stdout})
+    const timer=setTimeout(()=>finish('unknown'),timeout)
+    const send=o=>{try{if(!child.stdin.destroyed)child.stdin.write(JSON.stringify({jsonrpc:'2.0',...o})+'\n')}catch{}}
+    child.on('error',()=>finish('unknown'))
+    child.on('close',()=>finish('unknown'))
+    child.stdin.on('error',()=>{})
+    child.stderr.resume()
+    lines.on('line',line=>{
+      let msg
+      try {msg=JSON.parse(line)} catch {return}
+      if(msg.id===1) {
+        if(msg.error) return finish('unknown')
+        send({id:2,method:'session/new',params:{cwd,mcpServers:[]}})
+      } else if(msg.id===2) {
+        if(msg.result?.sessionId) {
+          send({id:3,method:'session/close',params:{sessionId:msg.result.sessionId}})
+          return finish('ready')
+        }
+        const errMsg=String(msg.error?.message||'')
+        const errCat=String(msg.error?.data?.category||'')
+        if(msg.error?.code===-32000||errCat==='auth'||/auth|login|credential|unauthenticated|401/i.test(errMsg)) return finish('login')
+        return finish('unknown')
+      } else if(msg.method&&msg.id!==undefined) {
+        send({id:msg.id,error:{code:-32601,message:'Not supported'}})
+      }
+    })
+    send({id:1,method:'initialize',params:{protocolVersion:1,clientCapabilities:{}}})
+  })
+}
+// Drives interactive browser OAuth authentication over ACP (e.g. CodeBuddy / WorkBuddy internal WeChat or external OAuth).
+function authenticate({bin,args=['--acp'],cwd,env,methodId='internal',onUrl=null,timeout=300000}) {
+  return new Promise((resolve,reject)=>{
+    let settled=false, urlSent=false
+    const emitUrl=raw=>{
+      if(urlSent||typeof raw!=='string') return
+      const clean=raw.trim().replace(/[.,;)]+$/,'')
+      if(!/^https:\/\/[^\s"'<>()]+$/i.test(clean)) return
+      urlSent=true
+      try{onUrl?.(clean)}catch{}
+    }
+    const finish=(err,res)=>{
+      if(settled) return
+      settled=true
+      clearTimeout(timer)
+      lines.close()
+      try{child.stdin.end()}catch{}
+      killTree(child)
+      err?reject(err):resolve(res)
+    }
+    const child=spawnCmd(bin,args,{cwd,env})
+    const lines=createInterface({input:child.stdout})
+    const timer=setTimeout(()=>finish(Error('等待登录超时')),timeout)
+    const send=o=>{try{if(!child.stdin.destroyed)child.stdin.write(JSON.stringify({jsonrpc:'2.0',...o})+'\n')}catch{}}
+    child.on('error',err=>finish(Error('无法启动登录流程：'+err.message)))
+    child.on('close',code=>finish(null,{ok:code===0}))
+    child.stdin.on('error',()=>{})
+    child.stderr?.on('data',d=>{
+      const hit=String(d).match(/https:\/\/[^\s"'<>()]+/i)
+      if(hit) emitUrl(hit[0])
+    })
+    lines.on('line',line=>{
+      let msg
+      try {msg=JSON.parse(line)} catch {
+        const hit=line.match(/https:\/\/[^\s"'<>()]+/i)
+        if(hit) emitUrl(hit[0])
+        return
+      }
+      if(msg.params?.authUrl) emitUrl(msg.params.authUrl)
+      else if(msg.params?.url&&/auth|login/i.test(String(msg.method||''))) emitUrl(msg.params.url)
+      if(msg.id===1) {
+        if(msg.error) return finish(null,{ok:false})
+        send({id:2,method:'authenticate',params:{methodId}})
+      } else if(msg.id===2) {
+        return finish(null,{ok:!msg.error})
+      } else if(msg.method&&msg.id!==undefined) {
+        send({id:msg.id,error:{code:-32601,message:'Not supported'}})
+      }
+    })
+    send({id:1,method:'initialize',params:{protocolVersion:1,clientCapabilities:{}}})
+  })
+}
+module.exports={talk,options,probeAuth,authenticate,describeCall,configIds,agentModes}
