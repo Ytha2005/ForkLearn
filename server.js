@@ -7,7 +7,7 @@ const {join,resolve:resolvePath,sep}=require('node:path')
 const {randomUUID,createHash}=require('node:crypto')
 const {agents,binary,check,login,loginStatus,clearIsolatedCodexModelCache,runCLI,listModels,detectDeepSeekHarness,detectLocalCLI,installAgentCLI,dataDir,setTrace}=require('./agents')
 const {detectOfficeEngine,convertOfficeBufferToPdf,installOfficeEngine,OFFICE_EXTS}=require('./office-convert')
-const {providers,keychain}=require('./providers')
+const {providers,keychain,isValidModelId}=require('./providers')
 const {credentials}=require('./credentials')
 const {handleCodexBridge,handleClaudeBridge}=require('./codex-bridge')
 const {runDirectLLM}=require('./direct-llm')
@@ -818,7 +818,7 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
             emit({id,type:'error',error:'批量项模式无效'});return 'fatal'
           }
           const itemModel=item.model, itemEffort=item.effort
-          if(itemModel&&!/^[\w.:/@+\-[\]",]{1,160}$/.test(itemModel)||itemEffort&&!/^(none|off|low|medium|high|xhigh|max)$/.test(itemEffort)){
+          if(itemModel&&!isValidModelId(itemModel)||itemEffort&&!/^(none|off|low|medium|high|xhigh|max)$/.test(itemEffort)){
             onFirstToken()
             emit({id,type:'error',error:'模型或思考强度无效'});return 'fatal'
           }
@@ -967,8 +967,16 @@ function createServer(run=runCLI,sessions=library(),keys=providers(proxyFetch),{
       const key=req.headers['x-forklearn-thread']
       const source=req.headers['x-forklearn-source']
       const mode=req.headers['x-forklearn-mode']||'chat'
-      const model=req.headers['x-forklearn-model'], effort=req.headers['x-forklearn-effort']
-      if(model&&!/^[\w.:/@+\-[\]",]{1,160}$/.test(model)||effort&&!/^(none|off|low|medium|high|xhigh|max)$/.test(effort)) return json(400,{error:'模型或思考强度无效'})
+      const rawModel=req.headers['x-forklearn-model'], effort=req.headers['x-forklearn-effort']
+      let model=rawModel
+      if(typeof rawModel==='string'&&rawModel) {
+        if(req.headers['x-forklearn-model-enc']==='uri') {
+          try {model=decodeURIComponent(rawModel)} catch {return json(400,{error:'模型或思考强度无效'})}
+        } else if(/%[0-9A-Fa-f]{2}/.test(rawModel)) {
+          try {const dec=decodeURIComponent(rawModel);if(/[^\x00-\x7f]/.test(dec)) model=dec} catch {}
+        }
+      }
+      if(model&&!isValidModelId(model)||effort&&!/^(none|off|low|medium|high|xhigh|max)$/.test(effort)) return json(400,{error:'模型或思考强度无效'})
       const tune={...(model?{model}:{}),...(effort?{effort}:{})}
       if(auth==='key') {
         if(source||!['codex','claude','dsh'].includes(engine)) return json(400,{error:'这个来源不能使用 API Key'})

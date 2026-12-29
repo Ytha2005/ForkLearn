@@ -2542,12 +2542,16 @@ function configureAPI(){settings('keys')}
 const bySource=n=>Object.keys(names).find(k=>names[k]===n?.source)
 const preferred=n=>local?'manual':n?.preferred||n?.thread?.engine||bySource(n)||prefs.engine||'codex'
 
-// fetch only says "Failed to fetch" / "Load failed" when the local service is gone.
+// Distinguish genuine local-server disconnect errors from client-side fetch TypeErrors (e.g. non-ISO-8859-1 headers).
 async function call(path,init) {
   try {return await fetch(path,init)}
   catch(err) {
-    if(init.signal?.aborted) throw err
-    throw Error('连不上本机的 ForkLearn 服务，请确认它仍在运行，然后刷新页面')
+    if(init?.signal?.aborted) throw err
+    const msg=String(err?.message||'')
+    if(!msg||/failed to fetch|load failed|networkerror|network request failed|fetch failed|err_connection|econnrefused/i.test(msg)) {
+      throw Error('连不上本机的 ForkLearn 服务，请确认它仍在运行，然后刷新页面')
+    }
+    throw Error('本机请求参数异常：'+msg)
   }
 }
 async function failure(response) {
@@ -4755,10 +4759,17 @@ async function watchedAsk(engine,prompt,signal,extra,{reachMs=20000,startMs=4500
 }
 const kinds={read:'读取',edit:'修改文件',delete:'删除',move:'移动',search:'搜索',execute:'运行命令',fetch:'联网',think:'思考',other:'工具操作'}
 // Model and thinking level apply to ForkLearn's own sessions, never to a followed native one.
+// HTTP Fetch headers only accept ISO-8859-1 byte strings; URI-encode non-ASCII relay model IDs (e.g. "[渠道]Gemini②").
+function encodeModelHeader(model) {
+  const s=String(model||'')
+  if(!s) return {}
+  if(/[^\x20-\x7e]/.test(s)) return {'X-ForkLearn-Model':encodeURIComponent(s),'X-ForkLearn-Model-Enc':'uri'}
+  return {'X-ForkLearn-Model':s}
+}
 function tuning(engine,plan) {
   if(plan.source||!tooled.includes(engine)) return {}
   const t=prefs.models[modelSlot(engine)]||{}
-  return {...authHeader(engine),...(t.model?{'X-ForkLearn-Model':t.model}:{}),...(t.effort?{'X-ForkLearn-Effort':t.effort}:{})}
+  return {...authHeader(engine),...encodeModelHeader(t.model),...(t.effort?{'X-ForkLearn-Effort':t.effort}:{})}
 }
 async function stream(n,engine,plan,signal) {
   const sendMode=plan.tools?plan.mode:'chat'

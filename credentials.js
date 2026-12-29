@@ -2,7 +2,7 @@
 // API keys for the three platform agents. A key runs the platform's own agent
 // (Codex, Claude Code) with tools and approvals, instead of a bare chat call.
 // Each agent gets a private home so the user's own sign-in is never touched.
-const {keychain,probeVision}=require('./providers')
+const {keychain,probeVision,isValidModelId}=require('./providers')
 
 const platforms={
   openai:{engine:'codex',label:'OpenAI'},
@@ -57,7 +57,7 @@ function check(platform,input) {
     }
     const models=(Array.isArray(input.models)?input.models:String(input.models||'').split(/[\s,，]+/))
       .map(m=>String(m).trim()).filter(Boolean)
-    if(models.some(m=>!/^[\w.:/@+\-[\]",]{1,160}$/.test(m))) throw Error('模型 ID 只能包含字母、数字和 . : / @ + - _')
+    if(models.some(m=>!isValidModelId(m))) throw Error('模型 ID 无效（不能为空、不能包含空白或控制字符，且不能以 - 开头）')
     if(base&&!models.length) models.push(...(presets[preset]?.models||[]))
     if(platform==='openai'&&preset==='deepseek'&&!models.length) models.push('deepseek-chat')
     if(base&&!models.length) throw Error('请先点「拉取」获取可用模型，或手动填写至少一个模型 ID')
@@ -150,7 +150,7 @@ async function discover(platform,{key,preset,base,wireFormat},send=fetch) {
       const body=await res.json()
       const arr=Array.isArray(body)?body:(body.data||body.models||[])
       const ids=arr.map(m=>typeof m==='string'?m:m?.id||m?.name)
-        .filter(id=>typeof id==='string').map(id=>id.replace(/^models\//,'')).filter(id=>/^[\w.:/@+-]{1,140}$/.test(id))
+        .filter(id=>typeof id==='string').map(id=>id.replace(/^models\//,'').trim()).filter(isValidModelId)
       if(ids.length) return [...new Set(ids)].sort()
       problem=problem||'服务商没有返回模型'
     } catch(err) {problem=problem||formatDiscoverNetError(err)}

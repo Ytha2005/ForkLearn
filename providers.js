@@ -7,11 +7,17 @@ const defaults={
   deepseek:'https://api.deepseek.com',
   compatible:''
 }
+function isValidModelId(id) {
+  if(typeof id!=='string'||!id||id.length>200) return false
+  if(/[\s\u0000-\u001f\u007f<>`\\;]/.test(id)) return false
+  if(id.startsWith('-')) return false
+  return true
+}
 function validate(input) {
   const {provider,model,key}=input
   if(!Object.hasOwn(defaults,provider)||typeof key!=='string'||!key.trim()||/[\r\n]/.test(key))
     throw Error('请选择服务商并填写有效的 API Key')
-  if(typeof model!=='string'||!/^[\w.:/-]{1,120}$/.test(model)) throw Error('请填写有效的模型 ID')
+  if(!isValidModelId(model)) throw Error('请填写有效的模型 ID')
   const rawBase=(defaults[provider]||input.base||'').trim()
   if(!rawBase) throw Error('请填写接口地址 Base URL')
   const url=new URL(rawBase)
@@ -184,7 +190,7 @@ async function discoverDirect({provider='compatible',base='',key=''},send=fetch)
       if(!res.ok) {try{await res.body?.cancel?.()}catch{};problem=problem||'模型列表接口返回 '+res.status;continue}
       const body=await res.json()
       const ids=(body.data||body.models||[]).map(m=>typeof m==='string'?m:m?.id||m?.name)
-        .filter(id=>typeof id==='string').map(id=>id.replace(/^models\//,'')).filter(id=>/^[\w.:/-]{1,120}$/.test(id))
+        .filter(id=>typeof id==='string').map(id=>id.replace(/^models\//,'').trim()).filter(isValidModelId)
       if(ids.length) return [...new Set(ids)].sort()
       problem=problem||'服务商没有返回模型'
     } catch(err) {
@@ -326,4 +332,4 @@ function providers(send=fetch,store=null) {
   }
   return {status,configure,ask,env,discover,verifyVision}
 }
-module.exports={providers,keychain,request,validate,discoverDirect,probeVision,VISION_PROBE_PNG_B64}
+module.exports={providers,keychain,request,validate,isValidModelId,discoverDirect,probeVision,VISION_PROBE_PNG_B64}
