@@ -2627,9 +2627,26 @@ function buildSpineSummary(spine=[],companions=[],spineMode='slides'){
 // Select a shared-outline spine material group following docs/review-flow-plan.md §3:
 // 课件 > 讲义 > 老师重点 (when no slides/handouts OR sparse slides + 老师重点) > 课本 > 视频字幕 > 往年题 (exam-only).
 // Always returns a smart default recommendation + concise 1-line spineSummary, honoring explicit user preferredIds.
+const _recommendedSpineCache=new Map()
+const MAX_RECOMMENDED_SPINE_CACHE=8
+
 export function pickSharedOutlineDocs(docs=[],preferredIds=null){
   const ready=docs.filter(d=>d?.pages?.length)
   if(!ready.length)return {spine:[],companions:[],recommended:[],isCustom:false,spineMode:'none',spineSummary:''}
+  const cacheSig=ready.map(d=>{
+    const sc=isScannedOrPhotoDoc(d)
+    const tocLen=Array.isArray(d.toc)?d.toc.length:0
+    const firstP=d.pages[0]?.text
+    const sample=typeof firstP==='string'?firstP.slice(0,24):''
+    return `${d.id||''}\x1f${d.name||''}\x1f${d.type||''}\x1f${d.ext||''}\x1f${d.origExt||''}\x1f${d.generated?1:0}\x1f${d.aiAnswerKey?1:0}\x1f${tocLen}\x1f${d.pages.length}\x1f${sc.isScanDoc?1:0}\x1f${scanDocStateSig(d)}\x1f${sample}`
+  }).join('\x1e')
+  const cachedRec=_recommendedSpineCache.get(cacheSig)
+  const hitRec=cachedRec&&cachedRec.docs.length===ready.length&&cachedRec.docs.every((d,i)=>d===ready[i]&&d.pages===cachedRec.pages[i])
+  let recommended=[], recMode='slides'
+  if(hitRec){
+    recommended=cachedRec.recommended.slice()
+    recMode=cachedRec.recMode
+  }else{
   const slides=ready.filter(d=>d.type==='课件')
   const fullHandouts=ready.filter(d=>d.type==='讲义'&&!(d.generated||SUMMARY_NOTE_RE.test(d.name||'')))
   const anyHandouts=ready.filter(d=>d.type==='讲义')
@@ -2679,7 +2696,6 @@ export function pickSharedOutlineDocs(docs=[],preferredIds=null){
     return fromCover.size===1?[...fromCover][0]:0
   }
 
-  let recommended=[], recMode='slides'
   const totalSlidePages=slides.reduce((sum,d)=>sum+(d.pages?.length||0),0)
   const hasSubstantiveNonSlide=ready.some(d=>d.type!=='课件'&&(d.pages?.length||0)>=4&&!isScannedOrPhotoDoc(d).isScanDoc)
   const isTinyTextSlideStub=slides.length===1&&totalSlidePages<=2&&!/^(?:ppt|pptx|pptm|pps|ppsx|odp)$/.test(String(slides[0]?.origExt||slides[0]?.ext||'').toLowerCase())
@@ -2913,18 +2929,20 @@ export function pickSharedOutlineDocs(docs=[],preferredIds=null){
   }else if(textbooks.length){
     const isMultiVolumeSet=textbooks.length>=2&&textbooks.length<=4&&textbooks.every(d=>/(?:上册|中册|下册|第\s*[1-4一二三四]\s*[册卷部]|vol\.?\s*[1-4]|part\s*[1-4a-d])(?![0-9a-z])/i.test(String(d?.name||'')))
     if(textbooks.length>1&&!isMultiVolumeSet){
+      const tbMeta=new Map(textbooks.map(d=>[d,{
+        scan:isScannedOrPhotoDoc(d).isScanDoc?1:0,
+        guide:/辅导|题解|习题|解答|学习指导|指南/.test(String(d?.name||''))?1:0,
+        toc:(d.toc?.length>=4)?0:1,
+        text:(d.pages||[]).filter(p=>(p?.text||'').trim().length>=30).length,
+        pages:d.pages?.length||0
+      }]))
       const ranked=textbooks.slice().sort((a,b)=>{
-        const aScan=isScannedOrPhotoDoc(a).isScanDoc?1:0, bScan=isScannedOrPhotoDoc(b).isScanDoc?1:0
-        if(aScan!==bScan)return aScan-bScan
-        const aGuide=/辅导|题解|习题|解答|学习指导|指南/.test(String(a?.name||''))?1:0
-        const bGuide=/辅导|题解|习题|解答|学习指导|指南/.test(String(b?.name||''))?1:0
-        if(aGuide!==bGuide)return aGuide-bGuide
-        const aToc=(a.toc?.length>=4)?0:1, bToc=(b.toc?.length>=4)?0:1
-        if(aToc!==bToc)return aToc-bToc
-        const aText=(a.pages||[]).filter(p=>(p?.text||'').trim().length>=30).length
-        const bText=(b.pages||[]).filter(p=>(p?.text||'').trim().length>=30).length
-        if(aText!==bText)return bText-aText
-        return (b.pages?.length||0)-(a.pages?.length||0)
+        const am=tbMeta.get(a), bm=tbMeta.get(b)
+        if(am.scan!==bm.scan)return am.scan-bm.scan
+        if(am.guide!==bm.guide)return am.guide-bm.guide
+        if(am.toc!==bm.toc)return am.toc-bm.toc
+        if(am.text!==bm.text)return bm.text-am.text
+        return bm.pages-am.pages
       })
       recommended=[ranked[0]]
     }else{
@@ -2965,6 +2983,16 @@ export function pickSharedOutlineDocs(docs=[],preferredIds=null){
   }else{
     recommended=[ready[0]]
     recMode='slides'
+  }
+  if(_recommendedSpineCache.size>=MAX_RECOMMENDED_SPINE_CACHE){
+    _recommendedSpineCache.delete(_recommendedSpineCache.keys().next().value)
+  }
+  _recommendedSpineCache.set(cacheSig,{
+    docs:ready.slice(),
+    pages:ready.map(d=>d.pages),
+    recommended:recommended.slice(),
+    recMode
+  })
   }
 
   let spine=recommended, isCustom=false, spineMode=recMode
@@ -7030,18 +7058,41 @@ export function validateLectureOutput(rawText='',section={}, {depth='score',page
 export const SINGLE_YEAR_EXAM_MAX_PAGES=10
 
 const PHOTO_EXT_RE=/^(?:png|jpe?g|webp|bmp)$/i
+const _scanDocCache=new WeakMap()
+
+function scanDocStateSig(docObj){
+  const pages=docObj.pages
+  const len=pages.length
+  let blankCnt=0, ocrCnt=0, garbledCnt=0, scanCnt=0, textChars=0
+  for(let i=0;i<len;i++){
+    const p=pages[i]
+    if(!p||p.blank){blankCnt++;continue}
+    if(p.ocr)ocrCnt++
+    if(p.garbled)garbledCnt++
+    if(p.rawScan||p.scan||p.visionParsed)scanCnt++
+    textChars+=typeof p.text==='string'?p.text.length:0
+  }
+  return `${docObj.ext||''}|${docObj.origExt||''}|${docObj.type||''}|${len}|${blankCnt}|${ocrCnt}|${garbledCnt}|${scanCnt}|${textChars}`
+}
 
 export function isScannedOrPhotoDoc(docObj){
   if(!docObj||!Array.isArray(docObj.pages)||!docObj.pages.length){
     return {isScanDoc:false,kind:'digital',scanRatio:0,nonBlankPages:0,scanPages:0}
   }
+  const sig=scanDocStateSig(docObj)
+  const hit=_scanDocCache.get(docObj)
+  if(hit&&hit.pagesRef===docObj.pages&&hit.sig===sig)return {...hit.result}
+  const store=res=>{
+    _scanDocCache.set(docObj,{pagesRef:docObj.pages,sig,result:res})
+    return {...res}
+  }
   const nonBlank=docObj.pages.filter(p=>p&&!p.blank)
   const nonBlankPages=nonBlank.length
   if(PHOTO_EXT_RE.test(String(docObj.ext||''))){
-    return {isScanDoc:true,kind:'photo',scanRatio:1,nonBlankPages:Math.max(1,nonBlankPages),scanPages:Math.max(1,nonBlankPages)}
+    return store({isScanDoc:true,kind:'photo',scanRatio:1,nonBlankPages:Math.max(1,nonBlankPages),scanPages:Math.max(1,nonBlankPages)})
   }
   if(docObj.ext!=='pdf'||!nonBlankPages){
-    return {isScanDoc:false,kind:'digital',scanRatio:0,nonBlankPages,scanPages:0}
+    return store({isScanDoc:false,kind:'digital',scanRatio:0,nonBlankPages,scanPages:0})
   }
   const origExt=String(docObj.origExt||'').toLowerCase()
   const isSlideDeck=docObj.type==='课件'||/^(?:ppt|pptx|pptm|pps|ppsx|odp)$/.test(origExt)
@@ -7059,28 +7110,28 @@ export function isScannedOrPhotoDoc(docObj){
   // and text-bearing digital PDFs must NEVER be silently excluded as scanned books when genuine unique digital text is present.
   // Meanwhile CNKI running-footer scans (<25% unique text) and photo-only .docx/PDFs (0% digital text) remain accurately flagged as scan!
   if(isSlideDeck&&uniqueDigitalRatio>=0.30){
-    return {isScanDoc:false,kind:'digital',scanRatio:0,nonBlankPages,scanPages:0}
+    return store({isScanDoc:false,kind:'digital',scanRatio:0,nonBlankPages,scanPages:0})
   }
   if(!isSlideDeck&&uniqueDigitalRatio>=0.45){
-    return {isScanDoc:false,kind:'digital',scanRatio:0,nonBlankPages,scanPages:0}
+    return store({isScanDoc:false,kind:'digital',scanRatio:0,nonBlankPages,scanPages:0})
   }
   const digitalTextPages=nonBlank.filter(p=>!p.ocr&&!p.garbled&&String(p.text||'').replace(/\s+/g,'').length>=20).length
   if(digitalTextPages/nonBlankPages>=0.7){
     // Guard against scanned journal PDFs (e.g. CNKI) whose ONLY text layer is an identical running copyright footer on every page!
     if(nonBlankPages>=2&&uniqueDigitalRatio<0.25){
-      return {isScanDoc:true,kind:'scan',scanRatio:1,nonBlankPages,scanPages:nonBlankPages}
+      return store({isScanDoc:true,kind:'scan',scanRatio:1,nonBlankPages,scanPages:nonBlankPages})
     }
-    return {isScanDoc:false,kind:'digital',scanRatio:0,nonBlankPages,scanPages:0}
+    return store({isScanDoc:false,kind:'digital',scanRatio:0,nonBlankPages,scanPages:0})
   }
   const scanPages=nonBlank.filter(p=>Boolean(p.rawScan||p.scan||p.ocr||p.visionParsed)).length
   const scanRatio=scanPages/nonBlankPages
-  return {
+  return store({
     isScanDoc:scanRatio>=0.6,
     kind:scanRatio>=0.6?'scan':'digital',
     scanRatio:Math.round(scanRatio*100)/100,
     nonBlankPages,
     scanPages
-  }
+  })
 }
 
 export function computeDefaultScanPolicy(docObj,allDocs=[]){

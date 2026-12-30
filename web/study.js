@@ -6349,20 +6349,33 @@ const Study=(()=>{
       return asRow?cfgFieldRow('主干资料',wrap):wrap
     }
     let expanded=startCollapsed?false:(!collapsible||(ready.length<=8)||!!u.spinePickerOpen)
+    const readyIdSet=new Set(ready.map(d=>d.id))
+    const sortedReady=L.sortDocsNaturally(ready)
+    const stemCounts=new Map(), stemExtCounts=new Map()
+    for(const d of ready){
+      const b=String(d.name||'').replace(/\.[a-z0-9]+$/i,'').trim().toLowerCase()
+      stemCounts.set(b,(stemCounts.get(b)||0)+1)
+      const ek=b+'\x1f'+String(d.ext||'')
+      stemExtCounts.set(ek,(stemExtCounts.get(ek)||0)+1)
+    }
+    const slidesOnly=ready.filter(d=>d.type==='课件')
     const renderPicker=()=>{
-      const {spine,companions,recommended,isCustom}=L.pickSharedOutlineDocs(ready,s.spineDocIds)
+      const prevGrid=wrap.querySelector('.spineCleanGrid')
+      const prevScroll=prevGrid?prevGrid.scrollTop:0
+      const picked=L.pickSharedOutlineDocs(ready,s.spineDocIds)
+      const {spine,companions,recommended,isCustom}=picked
       const spineIds=new Set(spine.map(d=>d.id))
       const recIds=new Set(recommended.map(d=>d.id))
       const sameAsRec=spine.length===recommended.length&&spine.every(d=>recIds.has(d.id))
       const applyIds=ids=>{
-        const next=ids.filter(id=>ready.some(d=>d.id===id))
+        const next=ids.filter(id=>readyIdSet.has(id))
         if(!next.length)return notice('至少保留 1 份主干资料')
         const isRec=next.length===recommended.length&&next.every(id=>recIds.has(id))
         if(isRec)delete s.spineDocIds
         else s.spineDocIds=next
         save()
-        renderPicker()
-        onChange?.()
+        const nextPicked=renderPicker()
+        onChange?.(nextPicked)
       }
       const sampleNames=!expanded&&spine.length?'（'+spine.slice(0,2).map(d=>cleanDocShortName(d.name,14)).join('、')+(spine.length>2?' 等':'')+'）':''
       const summaryEl=el('span','cfgSummaryText',(isCustom&&!sameAsRec?'已自选 ':'默认 ')+spine.length+' 份主干'+sampleNames)
@@ -6371,7 +6384,6 @@ const Study=(()=>{
       if(!sameAsRec){
         acts.append(btn('恢复默认 ('+recommended.length+')',()=>applyIds(recommended.map(d=>d.id)),'spineMiniBtn'))
       }
-      const slidesOnly=ready.filter(d=>d.type==='课件')
       if(expanded&&slidesOnly.length&&slidesOnly.length!==spine.length&&slidesOnly.length!==recommended.length){
         acts.append(btn('仅选课件 ('+slidesOnly.length+')',()=>applyIds(slidesOnly.map(d=>d.id)),'spineMiniBtn'))
       }
@@ -6380,14 +6392,11 @@ const Study=(()=>{
       }
       const topBar=box('cfgInlineBar',summaryEl,acts)
       const frag=[topBar]
+      let nextGrid=null
       if(expanded){
         const list=box('spineCleanGrid')
-        const stemCounts=new Map()
-        for(const d of ready){
-          const b=String(d.name||'').replace(/\.[a-z0-9]+$/i,'').trim().toLowerCase()
-          stemCounts.set(b,(stemCounts.get(b)||0)+1)
-        }
-        for(const d of L.sortDocsNaturally(ready)){
+        nextGrid=list
+        for(const d of sortedReady){
           const on=spineIds.has(d.id)
           const lab=el('label','spineCleanItem'+(on?' isPicked':''))
           const cb=el('input');cb.type='checkbox';cb.checked=on
@@ -6399,7 +6408,7 @@ const Study=(()=>{
           }
           const bStem=String(d.name||'').replace(/\.[a-z0-9]+$/i,'').trim().toLowerCase()
           const needExt=(stemCounts.get(bStem)||0)>1&&d.ext
-          const sameExtDup=needExt&&ready.some(x=>x!==d&&x.ext===d.ext&&String(x.name||'').replace(/\.[a-z0-9]+$/i,'').trim().toLowerCase()===bStem)
+          const sameExtDup=needExt&&(stemExtCounts.get(bStem+'\x1f'+String(d.ext||''))||0)>1
           const subDir=sameExtDup&&d.relPath?(String(d.relPath).replace(/\\/g,'/').split('/').slice(-2,-1)[0]||''):''
           const dispName=(subDir?subDir+'/':'')+cleanDocShortName(d.name,subDir?11:13)
           const tagTxt=(d.type||'资料')+(needExt?'·'+d.ext.toUpperCase():'')
@@ -6414,9 +6423,13 @@ const Study=(()=>{
         frag.push(list)
       }
       wrap.replaceChildren(...frag)
+      if(nextGrid&&prevScroll)nextGrid.scrollTop=prevScroll
+      return picked
     }
-    renderPicker()
-    return asRow?cfgFieldRow('主干资料',wrap):wrap
+    const initPicked=renderPicker()
+    const outEl=asRow?cfgFieldRow('主干资料',wrap):wrap
+    outEl._lastPicked=initPicked
+    return outEl
   }
   function formatBatchEta(st){
     if(!st)return ''
@@ -7441,20 +7454,47 @@ const Study=(()=>{
     ensureAppliedSpineSig(s)
 
     if(readyDocs.length>1){
-      card.append(buildSpinePicker(r,()=>{u.topicStyleOpen=true;onConfigChange?.();refresh(r)},{collapsible:true,asRow:true}))
-      if(s.sections.length&&s.appliedSpineSig&&currentSpineSig(s)!==s.appliedSpineSig&&!u.planning){
-        card.append(box('depthActionBar',
-          el('span','','主干资料已修改，需重新生成大纲后生效'),
-          row(
-            btn('重新生成大纲',()=>openOutlinePrefsModal(r),'primary'),
-            btn('恢复原主干',()=>{
-              const prevIds=s.appliedSpineSig.split(',').filter(Boolean)
-              if(prevIds.length)s.spineDocIds=prevIds;else delete s.spineDocIds
-              save();refresh(r)
-            },'border')
-          )
-        ))
+      const spineDirtyHost=box('')
+      const syncHeaderBadges=(picked,dirty)=>{
+        const curGoalLabel=L.goalProfile(s.goal||'score').label
+        const summaryTxt=(picked?.spineSummary||('主干 '+(picked?.spine?.length||0)+' 份'))+' · '+curGoalLabel
+        const hosts=[card.closest('.courseConfigPanel'),...document.querySelectorAll('.courseConfigCompactBar')].filter(Boolean)
+        for(const h of hosts){
+          const badge=h.querySelector('.courseConfigBadge:not(.isDirty)')
+          if(badge)badge.textContent=summaryTxt
+          const leftBox=h.querySelector('.courseConfigHeadLeft')
+          let dirtyTag=h.querySelector('.courseConfigBadge.isDirty')
+          if(dirty&&!dirtyTag&&leftBox)leftBox.append(el('span','courseConfigBadge isDirty','主干待重排'))
+          else if(!dirty&&dirtyTag)dirtyTag.remove()
+        }
       }
+      const syncCardSpineDirty=picked=>{
+        const curSig=picked?picked.spine.map(d=>d.id).sort().join(','):currentSpineSig(s)
+        const dirty=!!(s.sections.length&&s.appliedSpineSig&&curSig!==s.appliedSpineSig&&!u.planning)
+        if(dirty){
+          spineDirtyHost.replaceChildren(box('depthActionBar',
+            el('span','','主干资料已修改，需重新生成大纲后生效'),
+            row(
+              btn('重新生成大纲',()=>openOutlinePrefsModal(r),'primary'),
+              btn('恢复原主干',()=>{
+                const prevIds=s.appliedSpineSig.split(',').filter(Boolean)
+                if(prevIds.length)s.spineDocIds=prevIds;else delete s.spineDocIds
+                save();refresh(r)
+              },'border')
+            )
+          ))
+        }else{
+          spineDirtyHost.replaceChildren()
+        }
+        if(picked)syncHeaderBadges(picked,dirty)
+      }
+      const spineRow=buildSpinePicker(r,picked=>{
+        u.topicStyleOpen=true
+        syncCardSpineDirty(picked)
+        onConfigChange?.(picked)
+      },{collapsible:true,asRow:true})
+      card.append(spineRow,spineDirtyHost)
+      syncCardSpineDirty(spineRow._lastPicked)
     }else if(readyDocs.length===1){
       card.append(cfgFieldRow('主干资料',box('cfgInlineBar',el('span','cfgSummaryText',cleanDocShortName(readyDocs[0].name,34)+'（'+readyDocs[0].pages.length+' 页）'))))
     }
@@ -7659,8 +7699,9 @@ const Study=(()=>{
       ensureAppliedSpineSig(s)
       if(readyDocs.length>1){
         const spineDirtyHost=box('')
-        const syncSpineDirty=()=>{
-          const dirty=secs.length&&s.appliedSpineSig&&currentSpineSig(s)!==s.appliedSpineSig
+        const syncSpineDirty=(picked=null)=>{
+          const curSig=picked?picked.spine.map(d=>d.id).sort().join(','):currentSpineSig(s)
+          const dirty=secs.length&&s.appliedSpineSig&&curSig!==s.appliedSpineSig
           if(dirty){
             spineDirtyHost.replaceChildren(box('depthActionBar',
               el('span','','主干资料已修改，需重新生成大纲后生效'),
@@ -7673,8 +7714,9 @@ const Study=(()=>{
           }
           updateEst()
         }
-        formWrap.append(buildSpinePicker(r,syncSpineDirty,{collapsible:true,startCollapsed:true,asRow:true}),spineDirtyHost)
-        syncSpineDirty()
+        const spineRow=buildSpinePicker(r,syncSpineDirty,{collapsible:true,startCollapsed:true,asRow:true})
+        formWrap.append(spineRow,spineDirtyHost)
+        syncSpineDirty(spineRow._lastPicked)
       }else{
         formWrap.append(cfgFieldRow('主干资料',box('cfgInlineBar',el('span','cfgSummaryText',cleanDocShortName(readyDocs[0].name,32)))))
       }
@@ -8126,9 +8168,8 @@ const Study=(()=>{
     if(!ready){
       const prepCard=box('topicOverviewCard')
       const estBox=box('estStrip')
-      const refreshOutlineEst=()=>{
-        const readyList=activeStudyDocs(s)
-        const {spine,companions}=L.pickSharedOutlineDocs(readyList,s.spineDocIds)
+      const refreshOutlineEst=(picked=null)=>{
+        const {spine,companions}=picked||L.pickSharedOutlineDocs(activeStudyDocs(s),s.spineDocIds)
         const est=L.estimateOutlineCost(spine,companions,getConcurrency())
         const skippedScanCnt=s.docs.filter(d=>d.scanPolicy==='excluded').length
         const availCnt=Math.max(0,s.docs.length-skippedScanCnt)
@@ -11634,9 +11675,8 @@ const Study=(()=>{
     const cc=ensureCourseConfig(s)
     let pickedGoal=s.goal||'score'
     const estBar=box('modalEstBar')
-    const updateEst=()=>{
-      const ready=activeStudyDocs(s)
-      const {spine,companions}=L.pickSharedOutlineDocs(ready,s.spineDocIds)
+    const updateEst=(picked=null)=>{
+      const {spine,companions}=picked||L.pickSharedOutlineDocs(activeStudyDocs(s),s.spineDocIds)
       const est=L.estimateOutlineCost(spine,companions,getConcurrency())
       estBar.replaceChildren(
         el('span','','主干 '+spine.length+' 份'+(companions.length?' · 辅材 '+companions.length+' 份':'')),
@@ -11645,8 +11685,11 @@ const Study=(()=>{
     }
     const formWrap=box('studyModalForm')
     const readyDocs=activeStudyDocs(s)
+    let initPicked=null
     if(readyDocs.length>1){
-      formWrap.append(buildSpinePicker(r,updateEst,{collapsible:true,startCollapsed:readyDocs.length>6,asRow:true}))
+      const spineRow=buildSpinePicker(r,updateEst,{collapsible:true,startCollapsed:readyDocs.length>6,asRow:true})
+      initPicked=spineRow._lastPicked||null
+      formWrap.append(spineRow)
     }else if(readyDocs.length===1){
       formWrap.append(cfgFieldRow('主干资料',box('cfgInlineBar',el('span','cfgSummaryText',cleanDocShortName(readyDocs[0].name,32)))))
     }
@@ -11666,7 +11709,7 @@ const Study=(()=>{
       },{excludeScope:true,label:'题型与风格'}),
       estBar
     )
-    updateEst()
+    updateEst(initPicked)
     modal(s.sections.length?'重新生成大纲':'生成课程大纲',[formWrap],s.sections.length?'重新生成':'生成大纲',()=>{
       s.goal=pickedGoal
       cc.examScope=scopeIn.value.trim()
@@ -11701,7 +11744,8 @@ const Study=(()=>{
     ensureAppliedSpineSig(s)
     const readyDocs=activeStudyDocs(s)
     const {spine,spineSummary}=L.pickSharedOutlineDocs(readyDocs,s.spineDocIds)
-    const spineDirty=items.length>0&&s.appliedSpineSig&&currentSpineSig(s)!==s.appliedSpineSig
+    const curSpineSig=spine.map(d=>d.id).sort().join(',')
+    const spineDirty=items.length>0&&s.appliedSpineSig&&curSpineSig!==s.appliedSpineSig
     const curGoalLabel=L.goalProfile(s.goal||'score').label
     if(center===r&&!side){
       const jumpCfg=()=>{

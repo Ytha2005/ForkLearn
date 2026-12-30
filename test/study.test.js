@@ -4230,3 +4230,73 @@ test('v9.19: outline_first 错位页码按章名自动校回真实页、Tutorial
   assert.equal(parsedJ.items.length,1,'多属性复合判断题应自动转为简答卡保活，不得静默丢弃')
   assert.equal(parsedJ.items[0].kind,'简答')
 })
+
+test('Issue #9: 52 份 1500 页资料连续切换主干资料缓存命中无卡顿，且页面变更/OCR/改类型自动失效',async()=>{
+  const makePages=(n,kind)=>Array.from({length:n},(_,i)=>({
+    title:`第${(i%10)+1}章 知识点 ${i+1}`,
+    text:Array.from({length:28},(_,li)=>
+      li===0?'某高校课程讲义页眉 2026':
+      li===27?`第 ${i+1} 页`:
+      `这是第 ${i+1} 页第 ${li} 行正文内容 (${kind}-${i}-${li})，包含 Cache / Pipeline / Virtual Memory。`
+    ).join('\n')
+  }))
+  const docs=[]
+  const specs=[['课件',18,30],['讲义',12,28],['老师重点',6,25],['课本',4,80],['笔记',8,12],['往年题',4,9]]
+  let id=0
+  for(const [type,count,pEach] of specs){
+    for(let i=0;i<count;i++){
+      docs.push({id:`d-${++id}`,name:`第${i+1}讲_${type}_${id}.pdf`,ext:'pdf',type,scanPolicy:'digital',pages:makePages(pEach,type)})
+    }
+  }
+  // 1. Warm once (initial open)
+  const first=L.pickSharedOutlineDocs(docs,null)
+  assert.equal(first.spine.length,18)
+
+  // 2. 10 consecutive custom backbone toggles should hit both scan & recommended caches (<100ms total; previously ~4500-13000ms)
+  const t0=performance.now()
+  for(let k=1;k<=10;k++){
+    const ids=docs.slice(0,k+5).map(d=>d.id)
+    const r=L.pickSharedOutlineDocs(docs,ids)
+    assert.equal(r.spine.length,k+5)
+    assert.equal(r.isCustom,true)
+    assert.equal(r.recommended.length,18)
+  }
+  const elapsed=performance.now()-t0
+  assert.ok(elapsed<100,`10 次 52 份资料主干切换总耗时应 < 100ms，实测 ${elapsed.toFixed(2)}ms`)
+
+  // 3. Returned scan result copy must not pollute internal cache
+  const scanRes=L.isScannedOrPhotoDoc(docs[0])
+  assert.equal(scanRes.isScanDoc,false)
+  scanRes.isScanDoc=true
+  assert.equal(L.isScannedOrPhotoDoc(docs[0]).isScanDoc,false,'外部修改返回对象不得污染缓存')
+
+  // 4. Cache invalidates automatically when pages are mutated/replaced (e.g. scan->OCR or file replacement) or type changes
+  const mutDoc={
+    id:'mut-1',
+    name:'扫描教材.pdf',
+    ext:'pdf',
+    type:'课本',
+    pages:Array.from({length:6},()=>({text:'',scan:true}))
+  }
+  assert.equal(L.isScannedOrPhotoDoc(mutDoc).isScanDoc,true)
+  // Replace pages with digital text -> cache must invalidate immediately
+  mutDoc.pages=Array.from({length:6},(_,i)=>({text:`第 ${i+1} 章 完整数字版教材正文内容，介绍操作系统虚拟内存与调度原理。`}))
+  assert.equal(L.isScannedOrPhotoDoc(mutDoc).isScanDoc,false,'替换 pages 为数字文本后扫描件缓存应自动失效')
+  // In-place page mutation (marking scan/garbled & clearing text) -> cache must also invalidate
+  for(const p of mutDoc.pages){p.text='';p.scan=true;p.garbled=true}
+  assert.equal(L.isScannedOrPhotoDoc(mutDoc).isScanDoc,true,'原地修改页面文本/标记后扫描件缓存应自动失效')
+
+  // 5. pickSharedOutlineDocs recommended cache invalidates when a doc's type changes
+  const mutDocs=[
+    {id:'a',name:'Ch1.pdf',ext:'pdf',type:'课件',pages:makePages(6,'s1')},
+    {id:'b',name:'Ch2.pdf',ext:'pdf',type:'讲义',pages:makePages(6,'h1')}
+  ]
+  assert.deepEqual(L.pickSharedOutlineDocs(mutDocs).recommended.map(d=>d.id),['a'])
+  mutDocs[1].type='课件'
+  assert.deepEqual(L.pickSharedOutlineDocs(mutDocs).recommended.map(d=>d.id),['a','b'],'资料类型变化后推荐缓存应自动失效')
+
+  // 6. Frontend regression: buildSpinePicker forwards picked result to onChange and buildTopicStyleCard updates in place
+  const studyUiSrc=await fs.readFile(join(__dirname,'../web/study.js'),'utf8')
+  assert.match(studyUiSrc,/const nextPicked=renderPicker\(\)\s*\n\s*onChange\?\.\(nextPicked\)/)
+  assert.match(studyUiSrc,/syncHeaderBadges\(picked,dirty\)/)
+})
