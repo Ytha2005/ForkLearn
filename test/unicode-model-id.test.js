@@ -139,3 +139,23 @@ test('Issue #8: web/app.js encodeModelHeader and call() distinguish network fail
   assert.match(appSrc,/'X-ForkLearn-Model-Enc':'uri'/)
   assert.match(appSrc,/本机请求参数异常：/)
 })
+
+test('Large relay model catalog (500+ models): credentials preserves beyond 300, deduplicates, and UI has searchable non-12-capped picker',async()=>{
+  const many=Array.from({length:520},(_,i)=>`provider-${String(i).padStart(3,'0')}/model-${i}`)
+  many.push('sn-deepseek-v4-1-flash-1214','sn-deepseek-v4-1-flash-1214')
+  const fakeSend=async()=>new Response(JSON.stringify({data:many.map(id=>({id}))}),{status:200,headers:{'content-type':'application/json'}})
+
+  const found=await discoverCredModels('openai',{base:'https://relay.example.com/v1',key:'sk-test'},fakeSend)
+  assert.equal(found.length,521)
+  assert.ok(found.includes('sn-deepseek-v4-1-flash-1214'))
+
+  const saved=checkCred('openai',{key:'sk-test-key',base:'https://relay.example.com/v1',wireFormat:'chat',models:many})
+  assert.equal(saved.models.length,521,'should not truncate at 300 and should deduplicate')
+  assert.ok(saved.models.includes('sn-deepseek-v4-1-flash-1214'))
+
+  const appSrc=fs.readFileSync(path.join(__dirname,'../web/app.js'),'utf8')
+  assert.doesNotMatch(appSrc,/for\s*\(\s*const\s+mid\s+of\s+list\.slice\(0,\s*12\)\s*\)/,'should not hard-truncate pulled model chips to 12')
+  assert.match(appSrc,/data-act=['"]api-model-search['"]|dataset\.act='api-model-search'/,'API Key form should provide model search box')
+  assert.match(appSrc,/dataset\.act='menu-model-search'/,'composer model menu should provide search box for large model lists')
+  assert.match(appSrc,/function filterModelItems\(/)
+})

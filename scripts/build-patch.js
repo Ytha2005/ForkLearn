@@ -13,6 +13,7 @@ const args=process.argv.slice(2)
 const argVal=flag=>{const i=args.indexOf(flag);return i>=0&&args[i+1]?args[i+1]:''}
 const includeDemoPdf=args.includes('--include-demo-pdf')
 const skipBuild=args.includes('--skip-build')
+const mandatory=args.includes('--mandatory')
 
 if(!skipBuild){
   execFileSync(process.execPath,[join(root,'scripts','build.js')],{cwd:root,stdio:'inherit'})
@@ -46,7 +47,7 @@ writeFileSync(patchPath,packed.buffer)
 
 const manifest={
   version,
-  mandatory:true,
+  mandatory,
   minShellVersion,
   ...(latestShellVersion?{latestShellVersion}:{}),
   ...(shellNotes?{shellNotes}:{}),

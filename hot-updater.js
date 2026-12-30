@@ -360,7 +360,7 @@ async function checkForHotUpdate({currentVersion,shellVersion,updatesDir,manifes
   const latestShell=parseSemver(manifest.latestShellVersion)?String(manifest.latestShellVersion):''
   const shellNotes=String(manifest.shellNotes||'').trim()
   const fullDownloadUrl=isSafeRemoteUrl(manifest.fullDownloadUrl,{allowLocalHttp})?manifest.fullDownloadUrl:DEFAULT_FULL_DOWNLOAD_URL
-  const mandatory=manifest.mandatory!==false
+  const mandatory=manifest.mandatory===true
   const base={
     ok:true,
     mandatory,
@@ -406,6 +406,8 @@ async function checkForHotUpdate({currentVersion,shellVersion,updatesDir,manifes
   return {
     ...base,
     available:true,
+    // Hot incremental updates always allow temporary skip (with slower in-session reminders & prompt on every launch).
+    mandatory:false,
     mode:'hot',
     size:Number(p.size)||0,
     patch:{urls:patchUrls,sha256:String(p.sha256).toLowerCase(),signature:String(p.sig||''),size:Number(p.size)||0}

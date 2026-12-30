@@ -119,7 +119,7 @@ function modal(title,items,ok,submit,danger=false,opts={}) {
   if(mandatoryUpdateActive&&!opts.allowDuringMandatoryUpdate) return
   if(typeof closePopover==='function') closePopover()
   const isMandatory=Boolean(opts.mandatory)
-  if(activeUpdateModalKey&&!opts.allowDuringMandatoryUpdate) activeUpdateModalKey=''
+  if(activeUpdateModalKey&&!opts.allowDuringMandatoryUpdate) {activeUpdateModalKey='';activeUpdateModalRecord=null;activeUpdateApplied=false}
   const seq=++modalSeq
   dialog.dataset.seq=String(seq)
   if(isMandatory) dialog.dataset.mandatory='1'
@@ -171,12 +171,20 @@ function onDialogClosed() {
   const {foot,okBtn,cancelBtn}=ensureDialogFooter()
   restoreFooterVisible(foot,okBtn,cancelBtn,true)
   if(activeUpdateModalKey){
+    const closedKey=activeUpdateModalKey
+    const closedRecord=activeUpdateModalRecord
+    const wasApplied=activeUpdateApplied
     activeUpdateModalKey=''
+    activeUpdateModalRecord=null
+    activeUpdateApplied=false
+    if(!wasApplied&&closedRecord&&!mandatoryUpdateActive) deferUpdateReminder(closedKey,closedRecord)
   }
   if(queuedUpdateModal){
     const next=queuedUpdateModal
     queuedUpdateModal=null
-    setTimeout(()=>{if(!dialog.open) openUpdateModal(next)},250)
+    if(!shouldSuppressAutoUpdateModal(next)) {
+      setTimeout(()=>{if(!dialog.open&&!shouldSuppressAutoUpdateModal(next)) openUpdateModal(next)},250)
+    }
   }
 }
 dialog?.addEventListener('cancel',e=>{if(mandatoryUpdateActive) e.preventDefault()})
@@ -619,10 +627,55 @@ async function init() {
   startAutoUpdatePoller()
 }
 
-// Mandatory update state: blocks skipping, Escape, close button, and onboarding preemption.
+// Hot updates allow temporary skip within the current session with slower escalating reminders (1h -> 2h -> 4h),
+// and are NOT persisted across launches so every app launch prompts immediately.
+const UPDATE_REMIND_BACKOFF_MS=[60*60*1000,2*60*60*1000,4*60*60*1000]
+const UPDATE_POLL_INTERVAL_MS=60*60*1000
+const UPDATE_FOCUS_MIN_GAP_MS=30*60*1000
 let mandatoryUpdateActive=false, activeUpdateModalData=null
-let activeUpdateModalKey='', queuedUpdateModal=null, autoUpdateStarted=false, lastAutoUpdateCheckAt=0, autoUpdateInFlight=false
+let activeUpdateModalKey='', activeUpdateModalRecord=null, activeUpdateApplied=false
+let queuedUpdateModal=null, autoUpdateStarted=false, lastAutoUpdateCheckAt=0, autoUpdateInFlight=false
+let deferredUpdateState=null, deferredUpdateTimer=null
 let startupRetryTimer=null, startupRetryAttempt=0
+function updateKeyOf(r) {
+  return r?.available?`${r.mode}:${r.latestVersion}`:''
+}
+function shouldSuppressAutoUpdateModal(r,{isStartup=false,manual=false}={}) {
+  if(!r?.available||manual||isStartup) return false
+  const key=updateKeyOf(r)
+  if(!deferredUpdateState||deferredUpdateState.key!==key) return false
+  return Date.now()<deferredUpdateState.nextRemindAt
+}
+function triggerDeferredUpdateReminder() {
+  if(deferredUpdateTimer) {clearTimeout(deferredUpdateTimer);deferredUpdateTimer=null}
+  if(!deferredUpdateState||local) return
+  if(Date.now()<deferredUpdateState.nextRemindAt) {
+    scheduleDeferredUpdateTimer()
+    return
+  }
+  if(document.visibilityState!=='visible') return
+  if(dialog.open) {
+    if(activeUpdateModalKey!==deferredUpdateState.key) queuedUpdateModal=deferredUpdateState.data
+    return
+  }
+  const fallbackData=deferredUpdateState.data
+  runAutoUpdateCheck({isReminder:true}).then(ok=>{
+    if(!ok&&fallbackData&&!dialog.open&&document.visibilityState==='visible') openUpdateModal(fallbackData)
+  })
+}
+function scheduleDeferredUpdateTimer() {
+  if(deferredUpdateTimer) {clearTimeout(deferredUpdateTimer);deferredUpdateTimer=null}
+  if(!deferredUpdateState) return
+  const remaining=Math.max(1000,deferredUpdateState.nextRemindAt-Date.now())
+  deferredUpdateTimer=setTimeout(triggerDeferredUpdateReminder,remaining)
+}
+function deferUpdateReminder(key,data) {
+  if(!key||!data?.available) return
+  const count=(deferredUpdateState?.key===key?deferredUpdateState.count:0)+1
+  const waitMs=UPDATE_REMIND_BACKOFF_MS[Math.min(count-1,UPDATE_REMIND_BACKOFF_MS.length-1)]
+  deferredUpdateState={key,data,count,skippedAt:Date.now(),nextRemindAt:Date.now()+waitMs}
+  scheduleDeferredUpdateTimer()
+}
 function splitUpdateNotes(rawNotes) {
   const lines=String(rawNotes||'').replace(/\r\n/g,'\n').split('\n').map(s=>s.trim()).filter(Boolean)
   let thanks='感谢各位小伙伴的反馈和建议！'
@@ -633,22 +686,23 @@ function splitUpdateNotes(rawNotes) {
   }
   return {thanks,body:rest.join('\n')}
 }
-function openUpdateModal(r) {
+function openUpdateModal(r,{isStartup=false,manual=false}={}) {
   if(!r?.available) return
-  const key=`${r.mode}:${r.latestVersion}`
-  const isMandatory=r.mode!=='shell'&&r.mandatory!==false
-  if(dialog.open&&activeUpdateModalKey===key&&mandatoryUpdateActive) return
-  if(!isMandatory&&dialog.open) {
+  const key=updateKeyOf(r)
+  // Hot incremental updates & shell notices always allow temporary skip; only incompatible full-installer updates with mandatory:true block.
+  const isMandatory=r.mode==='full'&&r.mandatory===true
+  if(!isMandatory&&!manual&&shouldSuppressAutoUpdateModal(r,{isStartup})) return
+  if(dialog.open&&activeUpdateModalKey===key) return
+  if(!isMandatory&&!manual&&dialog.open) {
     if(activeUpdateModalKey!==key) queuedUpdateModal=r
     return
   }
+  if(deferredUpdateTimer) {clearTimeout(deferredUpdateTimer);deferredUpdateTimer=null}
   const isHot=r.mode==='hot'&&r.canHotUpdate
   const isShell=r.mode==='shell'
   const {thanks,body}=splitUpdateNotes(r.notes)
   const verPill=isHot
-    ? (isMandatory
-      ? (r.size?`强制更新 · 增量 ${(r.size/1024/1024).toFixed(1)} MB`:'强制更新 · 秒级增量')
-      : (r.size?`增量更新 · ${(r.size/1024/1024).toFixed(1)} MB`:'秒级增量更新'))
+    ? (r.size?`增量更新 · ${(r.size/1024/1024).toFixed(1)} MB`:'秒级增量更新')
     : (isMandatory
       ? '强制更新 · 完整安装包'
       : (isShell?'新完整安装包':'重要版本更新'))
@@ -670,9 +724,7 @@ function openUpdateModal(r) {
     }
   }
   const subHint=isHot
-    ? (isMandatory
-      ? '为避免旧版本已知问题，需更新至最新版后继续使用（约 1.8 MB，几秒自动重启，个人资料与笔记完整保留）。'
-      : '支持秒级增量更新，无需重新下载完整安装包；如暂不更新，下次启动将再次提醒。')
+    ? '支持秒级增量更新，无需重新下载完整安装包（个人资料与笔记完整保留）；可先点「稍后更新」跳过，稍后及下次打开时将再次提醒。'
     : (isMandatory
       ? '当前安装包版本较旧，请前往官网下载最新版覆盖安装后继续使用（原有课程资料、笔记与密钥完整保留）。'
       : (r.reason||'新版完整安装包已上线，请前往官网下载覆盖安装（个人课程数据与笔记保留不动）。'))
@@ -690,7 +742,7 @@ function openUpdateModal(r) {
   items.push(fallbackWrap)
 
   const title=isHot
-    ? (isMandatory?`发现新版本 v${r.latestVersion}（必须更新）`:`发现新版本 v${r.latestVersion}`)
+    ? `发现新版本 v${r.latestVersion}`
     : (isMandatory?`请升级完整安装包 v${r.latestVersion}`:(isShell?`新完整安装包 v${r.latestVersion} 已发布`:`发现重要更新 v${r.latestVersion}`))
   const okLabel=isHot?'立即更新并重启':(isMandatory?'前往官网下载最新版':'前往官网下载')
   const wrap=el('div','updateModalCard',...items)
@@ -698,11 +750,12 @@ function openUpdateModal(r) {
   mandatoryUpdateActive=isMandatory
   activeUpdateModalData=isMandatory?r:null
   activeUpdateModalKey=key
+  activeUpdateModalRecord=r
+  activeUpdateApplied=false
   modal(title,[wrap],okLabel,()=>{
     if(!isHot) {
       window.open(r.fullDownloadUrl||'https://forklearn.ythqwq.xyz/#download','_blank','noopener')
       if(!isMandatory) {
-        activeUpdateModalKey=''
         return true
       }
       progressLine.hidden=false
@@ -719,6 +772,8 @@ function openUpdateModal(r) {
     progressLine.textContent=`正在下载并校验 v${r.latestVersion} 增量补丁…`
     api('update/apply','api',JSON.stringify({restart:true})).then(done=>{
       if(!dialog.open||dialog.dataset.seq!==updateSeq) return
+      activeUpdateApplied=true
+      deferredUpdateState=null
       progressLine.textContent=done.restarting
         ? `v${done.version} 已就绪，正在重启生效…`
         : (isMandatory?`v${done.version} 已安装，请重启应用生效。`:`v${done.version} 已安装，下次重启生效。`)
@@ -743,10 +798,10 @@ function openUpdateModal(r) {
   updateSeq=dialog.dataset.seq
   if(!isMandatory) {
     const cancelBtn=$('dialog footer [data-act="cancel"]')
-    if(cancelBtn) cancelBtn.textContent='稍后'
+    if(cancelBtn) cancelBtn.textContent='稍后更新'
   }
 }
-async function runAutoUpdateCheck({isStartup=false}={}) {
+async function runAutoUpdateCheck({isStartup=false,isReminder=false}={}) {
   if(local||autoUpdateInFlight) return false
   autoUpdateInFlight=true
   lastAutoUpdateCheckAt=Date.now()
@@ -754,7 +809,11 @@ async function runAutoUpdateCheck({isStartup=false}={}) {
     const r=await api('update/check','api',isStartup?'{}':JSON.stringify({force:true}))
     if(startupRetryTimer) {clearTimeout(startupRetryTimer);startupRetryTimer=null}
     startupRetryAttempt=0
-    if(r?.available) openUpdateModal(r)
+    if(r?.available) openUpdateModal(r,{isStartup})
+    else if(deferredUpdateState) {
+      deferredUpdateState=null
+      if(deferredUpdateTimer) {clearTimeout(deferredUpdateTimer);deferredUpdateTimer=null}
+    }
     return true
   } catch {
     if(isStartup) {
@@ -768,18 +827,23 @@ async function runAutoUpdateCheck({isStartup=false}={}) {
       }
     }
     return false
-  } finally { autoUpdateInFlight=false }
+  } finally {
+    autoUpdateInFlight=false
+    if(isReminder&&deferredUpdateState&&!dialog.open&&Date.now()<deferredUpdateState.nextRemindAt) {
+      scheduleDeferredUpdateTimer()
+    }
+  }
 }
 function startAutoUpdatePoller() {
   if(local||autoUpdateStarted) return
   autoUpdateStarted=true
   api('update/status','api','{}').then(st=>{
     if(!st?.autoCheck) return
-    // Immediate 0ms startup check (reuses parallel backend prefetch when ready).
+    // Always prompt immediately on every app launch (0ms, reusing backend parallel prefetch).
     runAutoUpdateCheck({isStartup:true})
-    // Lightweight periodic check every ~15 min (+ 0–1 min jitter) while visible, plus refocus (>5 min) & reconnect.
+    // Slower periodic background check (~60 min + 0–3 min jitter) while visible.
     const scheduleNext=()=>{
-      const delay=15*60*1000+Math.floor(Math.random()*60000)
+      const delay=UPDATE_POLL_INTERVAL_MS+Math.floor(Math.random()*180000)
       setTimeout(()=>{
         if(document.visibilityState==='visible') runAutoUpdateCheck()
         scheduleNext()
@@ -787,7 +851,12 @@ function startAutoUpdatePoller() {
     }
     scheduleNext()
     document.addEventListener('visibilitychange',()=>{
-      if(document.visibilityState==='visible'&&Date.now()-lastAutoUpdateCheckAt>5*60*1000) {
+      if(document.visibilityState!=='visible') return
+      if(deferredUpdateState&&Date.now()>=deferredUpdateState.nextRemindAt) {
+        triggerDeferredUpdateReminder()
+        return
+      }
+      if(Date.now()-lastAutoUpdateCheckAt>UPDATE_FOCUS_MIN_GAP_MS) {
         runAutoUpdateCheck()
       }
     })
@@ -2606,6 +2675,30 @@ const authHeader=engine=>authOf(engine)==='key'?{'X-ForkLearn-Auth':'key'}:{}
 const effortNames={none:'不思考',off:'关闭',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最高'}
 const modelLists={}
 const vendorOf=m=>m.vendor||(/^claude|^(opus|sonnet|haiku)$/i.test(m.id)?'Claude':/^gemini-pro-orchestrator/i.test(m.id)?'Orchestrator':/^gemini/i.test(m.id)?'Gemini':/^(gpt|o\d|codex)/i.test(m.id)?'OpenAI':/^(hy\d|hunyuan)/i.test(m.id)?'混元':/^deepseek/i.test(m.id)?'DeepSeek':/^glm/i.test(m.id)?'智谱 GLM':/^kimi/i.test(m.id)?'Kimi':'其他')
+function parseModelIds(raw) {
+  const arr=Array.isArray(raw)?raw:String(raw||'').split(/[\s,，]+/)
+  const out=[], seen=new Set()
+  for(const item of arr) {
+    const id=String(item||'').trim()
+    if(!id||seen.has(id)) continue
+    seen.add(id)
+    out.push(id)
+  }
+  return out
+}
+function matchModelTokens(text,tokens) {
+  if(!tokens.length) return true
+  const hay=String(text||'').toLowerCase()
+  return tokens.every(tok=>hay.includes(tok))
+}
+function filterModelItems(items,query) {
+  const tokens=String(query||'').trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if(!tokens.length) return items
+  return items.filter(item=>{
+    if(typeof item==='string') return matchModelTokens(item,tokens)
+    return matchModelTokens([item.id,item.name,item.vendor||''].join(' '),tokens)
+  })
+}
 function loadModels(engine,refresh=false) {
   if(!tooled.includes(engine)) return Promise.resolve([])
   const slot=engine+'@'+authOf(engine)
@@ -2659,7 +2752,18 @@ function popover(anchor,items,cls='') {
   }
   place()
   const outside=e=>{if(!pop.contains(e.target)&&!anchor.contains(e.target)) closePopover()}
-  const key=e=>{if(e.key==='Escape'){e.stopPropagation();e.preventDefault();closePopover();anchor.focus()}}
+  const key=e=>{
+    if(e.key==='Escape') {
+      const ae=e.target?.matches?.('.menuSearchInput')?e.target:document.activeElement
+      if(ae&&pop.contains(ae)&&ae.matches?.('.menuSearchInput')&&ae.value) {
+        e.stopPropagation();e.preventDefault()
+        ae.value=''
+        ae.dispatchEvent(new Event('input'))
+        return
+      }
+      e.stopPropagation();e.preventDefault();closePopover();anchor.focus()
+    }
+  }
   document.addEventListener('pointerdown',outside,true)
   document.addEventListener('keydown',key,true)
   anchor.setAttribute('aria-expanded','true')
@@ -2921,17 +3025,55 @@ function enginePicker(initial) {
         if(t.effort&&m?.efforts&&!m.efforts.includes(t.effort)) delete t.effort
         savePrefs();label();draw()
       }
+      const MENU_PAGE_SIZE=120
+      let menuQuery='', menuLimit=MENU_PAGE_SIZE
       const list=el('div','menuList scrollList')
-      list.append(option('默认','由助手决定',!t.model,()=>pickModel(null)))
-      let group
-      for(const m of found) {
-        // Group headings only where one source mixes vendors or routes (Antigravity, DeepSeek).
-        const g=vendorOf(m)
-        if(new Set(found.map(vendorOf)).size>1&&g!==group) {group=g;list.append(el('div','groupTitle',g))}
-        const row=option(m.name,m.blocked||'',t.model===m.id,()=>pickModel(m))
-        row.disabled=!!m.blocked
-        list.append(row)
+      const renderMenuList=()=>{
+        list.replaceChildren()
+        const trimmed=menuQuery.trim()
+        const filtered=filterModelItems(found,trimmed)
+        if(!trimmed) list.append(option('默认','由助手决定',!t.model,()=>pickModel(null)))
+        if(!filtered.length) {
+          list.append(el('div','menuModelEmpty','未找到匹配的模型'))
+          return
+        }
+        const visible=filtered.slice(0,menuLimit)
+        const multiVendor=new Set(visible.map(vendorOf)).size>1
+        let group
+        for(const m of visible) {
+          const g=vendorOf(m)
+          if(multiVendor&&g!==group) {group=g;list.append(el('div','groupTitle',g))}
+          const row=option(m.name,m.blocked||'',t.model===m.id,()=>pickModel(m))
+          row.title=m.id
+          row.disabled=!!m.blocked
+          list.append(row)
+        }
+        if(filtered.length>visible.length) {
+          const remain=filtered.length-visible.length
+          const moreBtn=button(null,'显示更多（还有 '+remain+' 个模型）',ev=>{
+            ev.stopPropagation()
+            menuLimit+=MENU_PAGE_SIZE
+            renderMenuList()
+          },'menuModelMore')
+          moreBtn.dataset.act='menu-model-more'
+          list.append(moreBtn)
+        }
       }
+      if(found.length>12) {
+        const searchWrap=el('div','menuSearchWrap')
+        const searchIn=el('input','menuSearchInput')
+        searchIn.type='search'
+        searchIn.placeholder='搜索模型（共 '+found.length+' 个）…'
+        searchIn.dataset.act='menu-model-search'
+        searchIn.oninput=()=>{
+          menuQuery=searchIn.value
+          menuLimit=MENU_PAGE_SIZE
+          renderMenuList()
+        }
+        searchWrap.append(searchIn)
+        right.append(searchWrap)
+      }
+      renderMenuList()
       right.append(list)
       const chosen=found.find(m=>m.id===t.model)
       const levels=chosen?chosen.efforts:['off','low','medium','high','xhigh','max'].filter(e=>found.some(m=>m.efforts.includes(e)))
@@ -3193,17 +3335,105 @@ function buildUnifiedApiKeyForm({submitLabel='保存',backLabel='',onBack=null,o
   keyIn.placeholder=prefill&&initSt.set?'已保存，如需更换请重新输入':'sk-...'
 
   modelIn.value=prefill?(initSt.models||[]).join(', '):''
-  modelIn.placeholder='模型 ID，可点右侧拉取'
-  const chips=el('div','onboardModelChips');chips.hidden=true
-  const renderChips=list=>{
-    chips.replaceChildren();chips.hidden=!list.length
-    for(const mid of list.slice(0,12)) {
-      chips.append(button(null,mid,()=>{
-        modelIn.value=mid
-        for(const c of chips.children) c.classList.toggle('on',c.textContent===mid)
-      },'chipBtn'+(modelIn.value.trim()===mid?' on':'')))
+  modelIn.placeholder='模型 ID，多个用逗号分隔，可点右侧拉取'
+  const PICKER_PAGE_SIZE=120
+  let discoveredModels=prefill&&Array.isArray(initSt.models)&&initSt.models.length>1?[...initSt.models]:[]
+  let modelSearchQuery=''
+  let pickerRenderLimit=PICKER_PAGE_SIZE
+
+  const pickerBox=el('div','apiModelPicker');pickerBox.hidden=true
+  const pickerBar=el('div','apiModelPickerBar')
+  const modelSearchIn=el('input','apiModelSearch')
+  modelSearchIn.type='search'
+  modelSearchIn.placeholder='搜索模型（支持多关键词，如 deepseek flash）'
+  modelSearchIn.dataset.act='api-model-search'
+  modelSearchIn.onkeydown=e=>{
+    if(e.key==='Enter') {e.preventDefault();e.stopPropagation()}
+    else if(e.key==='Escape'&&modelSearchIn.value) {
+      e.preventDefault();e.stopPropagation()
+      modelSearchIn.value=''
+      modelSearchQuery=''
+      pickerRenderLimit=PICKER_PAGE_SIZE
+      renderModelPicker()
     }
   }
+  const pickerMeta=el('div','apiModelMeta')
+  const pickerCount=el('span','apiModelCount')
+  const pickerActs=el('span','apiModelActs')
+  const selectAllBtn=button(null,'全选',()=>{
+    const filtered=filterModelItems(discoveredModels,modelSearchQuery)
+    if(!filtered.length) return
+    const next=parseModelIds([...parseModelIds(modelIn.value),...filtered])
+    modelIn.value=next.join(', ')
+    renderModelPicker()
+  },'link')
+  selectAllBtn.dataset.act='api-model-select-all'
+  const clearSelBtn=button(null,'清空',()=>{
+    modelIn.value=''
+    renderModelPicker()
+  },'link')
+  clearSelBtn.dataset.act='api-model-clear'
+  pickerActs.append(selectAllBtn,clearSelBtn)
+  pickerMeta.append(pickerCount,pickerActs)
+  pickerBar.append(modelSearchIn,pickerMeta)
+  const chips=el('div','onboardModelChips apiModelList')
+  pickerBox.append(pickerBar,chips)
+
+  const renderModelPicker=()=>{
+    const total=discoveredModels.length
+    pickerBox.hidden=!total
+    if(!total) return
+    modelSearchIn.hidden=total<=8
+    const selectedArr=parseModelIds(modelIn.value)
+    const selectedSet=new Set(selectedArr)
+    const filtered=filterModelItems(discoveredModels,modelSearchQuery)
+    const q=modelSearchQuery.trim()
+    pickerCount.textContent=q
+      ?`已选 ${selectedArr.length} · 匹配 ${filtered.length} / ${total}`
+      :`已选 ${selectedArr.length} / ${total} 个模型`
+    selectAllBtn.textContent=q?'全选匹配':'全选'
+    selectAllBtn.disabled=!filtered.length
+    clearSelBtn.disabled=!selectedArr.length
+
+    chips.replaceChildren()
+    if(!filtered.length) {
+      chips.append(el('div','apiModelEmpty','没有匹配的模型，试试换个关键词'))
+      return
+    }
+    const visible=filtered.slice(0,pickerRenderLimit)
+    const frag=document.createDocumentFragment()
+    for(const mid of visible) {
+      const isOn=selectedSet.has(mid)
+      const item=button(null,mid,()=>{
+        const cur=parseModelIds(modelIn.value)
+        const idx=cur.indexOf(mid)
+        if(idx>=0) cur.splice(idx,1)
+        else cur.push(mid)
+        modelIn.value=cur.join(', ')
+        renderModelPicker()
+      },'chipBtn apiModelItem'+(isOn?' on':''))
+      item.title=mid
+      item.dataset.modelId=mid
+      frag.append(item)
+    }
+    if(filtered.length>visible.length) {
+      const remain=filtered.length-visible.length
+      const moreBtn=button(null,'显示更多（还有 '+remain+' 个）',()=>{
+        pickerRenderLimit+=PICKER_PAGE_SIZE
+        renderModelPicker()
+      },'chipBtn apiModelMore')
+      moreBtn.dataset.act='api-model-more'
+      frag.append(moreBtn)
+    }
+    chips.append(frag)
+  }
+  modelSearchIn.oninput=()=>{
+    modelSearchQuery=modelSearchIn.value
+    pickerRenderLimit=PICKER_PAGE_SIZE
+    renderModelPicker()
+  }
+  modelIn.oninput=()=>{if(discoveredModels.length) renderModelPicker()}
+  if(discoveredModels.length) renderModelPicker()
 
   const hint=el('p','small')
   hint.hidden=true
@@ -3224,9 +3454,16 @@ function buildUnifiedApiKeyForm({submitLabel='保存',backLabel='',onBack=null,o
       const payload={action:'discover',platform:pullPlatform,config:{key:kVal,preset,base:bVal,wireFormat:wire}}
       const r=await api('keys','api',JSON.stringify(payload))
       if(r.models?.length) {
-        if(!modelIn.value.trim()) modelIn.value=r.models.join(', ')
-        renderChips(r.models)
-        setHint('已拉取 '+r.models.length+' 个模型')
+        discoveredModels=[...r.models]
+        modelSearchQuery=''
+        modelSearchIn.value=''
+        pickerRenderLimit=PICKER_PAGE_SIZE
+        if(!modelIn.value.trim()&&r.models.length===1) modelIn.value=r.models[0]
+        renderModelPicker()
+        setHint(r.models.length>1
+          ?'已拉取 '+r.models.length+' 个模型（可搜索并点选常用模型，或直接点保存导入全部）'
+          :'已拉取 1 个模型')
+        if(r.models.length>8) requestAnimationFrame(()=>modelSearchIn.focus())
       }
     } catch(err) {setHint(err.message,true)}
     finally {pullBtn.disabled=false;pullBtn.textContent='拉取'}
@@ -3259,7 +3496,7 @@ function buildUnifiedApiKeyForm({submitLabel='保存',backLabel='',onBack=null,o
   mkField('API 格式',wireSel)
   form.append(keyWrap)
   mkField('模型',mRow)
-  form.append(chips)
+  form.append(pickerBox)
   form.append(keep)
 
   const doSave=async()=>{
@@ -3276,6 +3513,10 @@ function buildUnifiedApiKeyForm({submitLabel='保存',backLabel='',onBack=null,o
       const isDeepSeek=/deepseek\.com/i.test(bVal)
       const preset=isDeepSeek?'deepseek':bVal?'custom':(wire==='anthropic'?'anthropic':'openai')
       let modelText=modelIn.value.trim()
+      if(!modelText&&discoveredModels.length) {
+        modelText=discoveredModels.join(', ')
+        modelIn.value=modelText
+      }
       if(bVal&&!modelText&&kVal) {
         const disc=await api('keys','api',JSON.stringify({action:'discover',platform,config:{key:kVal,preset,base:bVal,wireFormat:wire}})).catch(()=>null)
         if(disc?.models?.length) {modelText=disc.models.join(', ');modelIn.value=modelText}
@@ -3608,7 +3849,7 @@ function aboutPage() {
       if(!r.available) {
         updateMsg.textContent=`当前已是最新版本（v${r.currentVersion}）`
       } else {
-        openUpdateModal(r)
+        openUpdateModal(r,{manual:true})
       }
     } catch(e) {
       updateMsg.textContent=e.message||'检查更新失败，请稍后重试'

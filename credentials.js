@@ -11,6 +11,7 @@ const platforms={
 }
 // Providers with Anthropic-compatible endpoints that Claude Code can drive,
 // plus unified wire formats (chat / responses / anthropic) driven by bundled Codex CLI.
+const MAX_SAVED_MODELS=2000
 const WIRE_FORMATS=new Set(['responses','chat','anthropic'])
 const presets={
   openai:{base:'',models:[],wireFormat:'responses'},
@@ -55,17 +56,17 @@ function check(platform,input) {
         throw Error('地址需使用 HTTPS，只有本机可以使用 HTTP')
       out.base=url.href.replace(/\/+$/,'')
     }
-    const models=(Array.isArray(input.models)?input.models:String(input.models||'').split(/[\s,，]+/))
-      .map(m=>String(m).trim()).filter(Boolean)
+    const models=[...new Set((Array.isArray(input.models)?input.models:String(input.models||'').split(/[\s,，]+/))
+      .map(m=>String(m).trim()).filter(Boolean))]
     if(models.some(m=>!isValidModelId(m))) throw Error('模型 ID 无效（不能为空、不能包含空白或控制字符，且不能以 - 开头）')
     if(base&&!models.length) models.push(...(presets[preset]?.models||[]))
     if(platform==='openai'&&preset==='deepseek'&&!models.length) models.push('deepseek-chat')
     if(base&&!models.length) throw Error('请先点「拉取」获取可用模型，或手动填写至少一个模型 ID')
-    if(preset!==official||models.length) Object.assign(out,{preset,models:models.slice(0,300)})
+    if(preset!==official||models.length) Object.assign(out,{preset,models:models.slice(0,MAX_SAVED_MODELS)})
     if((platform==='openai'&&wireFormat!=='responses')||(platform==='anthropic'&&wireFormat!=='anthropic')) out.wireFormat=wireFormat
     if(input.visionVerified) out.visionVerified=true
     if(Array.isArray(input.visionModels)&&input.visionModels.length) {
-      out.visionModels=input.visionModels.map(m=>String(m).trim()).filter(Boolean).slice(0,300)
+      out.visionModels=[...new Set(input.visionModels.map(m=>String(m).trim()).filter(Boolean))].slice(0,MAX_SAVED_MODELS)
     }
   }
   return out

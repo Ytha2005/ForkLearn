@@ -404,19 +404,30 @@ test('新完整安装包通知（latestShellVersion）在热更已最新但底�
   assert.equal(noneRes.available,false)
   assert.equal(noneRes.mode,'none')
 
-  // Case 3: User on older 1.0.5 -> prioritizes fast hot-patch first (mode='hot')!
+  // Case 3: User on older 1.0.5 -> prioritizes fast hot-patch first (mode='hot'), always allowing temporary skip!
   const hotRes=await checkForHotUpdate({
     currentVersion:'1.0.5',
     shellVersion:'1.0.0',
     manifestUrls:['https://forklearn.ythqwq.xyz/update.json'],
-    fetchImpl:mockFetch
+    fetchImpl:async()=>({ok:true,status:200,json:async()=>({...manifest,mandatory:true})})
   })
   assert.equal(hotRes.available,true)
   assert.equal(hotRes.mode,'hot')
-  assert.equal(hotRes.mandatory,true,'默认应为强制更新')
+  assert.equal(hotRes.mandatory,false,'热更新应允许临时跳过，即使清单标了 mandatory:true')
+
+  // Case 4: Full installer upgrade (shell < minShellVersion) still respects explicit mandatory:true
+  const fullRes=await checkForHotUpdate({
+    currentVersion:'1.0.5',
+    shellVersion:'1.0.0',
+    manifestUrls:['https://forklearn.ythqwq.xyz/update.json'],
+    fetchImpl:async()=>({ok:true,status:200,json:async()=>({...manifest,minShellVersion:'2.0.0',mandatory:true})})
+  })
+  assert.equal(fullRes.available,true)
+  assert.equal(fullRes.mode,'full')
+  assert.equal(fullRes.mandatory,true,'仅不兼容底座的完整包强更显式声明时才保持 mandatory:true')
 })
 
-test('强制更新清单含 Cloudflare R2 兜底，且服务端启动即并行预检并复用结果',async()=>{
+test('更新清单含 Cloudflare R2 兜底，且服务端启动即并行预检并复用结果；热更新允许临时跳过并按更慢频率提醒',async()=>{
   const {DEFAULT_MANIFEST_URLS}=require('../hot-updater')
   assert.ok(DEFAULT_MANIFEST_URLS[0].includes('cnb.cool/Ytha2005/ForkLearn/-/releases/latest/download/update.json'),'默认清单首位应为国内直连 CNB update.json')
   assert.ok(DEFAULT_MANIFEST_URLS.some(u=>u.includes('forklearn.ythqwq.xyz/update.json')))
@@ -454,11 +465,23 @@ test('强制更新清单含 Cloudflare R2 兜底，且服务端启动即并行�
     })
     const data=await r.json()
     assert.equal(data.available,true)
-    assert.equal(data.mandatory,true)
+    assert.equal(data.mode,'hot')
+    assert.equal(data.mandatory,false,'热更新允许临时跳过')
     assert.equal(data.latestVersion,'1.0.11')
     assert.equal(fetchCalls,1,'首次 /api/update/check 应直接复用启动预检结果不重复发请求')
   }finally{
     appSrv.close()
     rmSync(tmp,{recursive:true,force:true})
   }
+
+  // Verify frontend skippable hot-update reminder cadence (1h -> 2h -> 4h, in-memory only so every launch prompts)
+  const fs=require('node:fs')
+  const appSrc=fs.readFileSync(join(__dirname,'../web/app.js'),'utf8')
+  assert.match(appSrc,/UPDATE_REMIND_BACKOFF_MS=\[60\*60\*1000,2\*60\*60\*1000,4\*60\*60\*1000\]/)
+  assert.match(appSrc,/UPDATE_POLL_INTERVAL_MS=60\*60\*1000/)
+  assert.match(appSrc,/UPDATE_FOCUS_MIN_GAP_MS=30\*60\*1000/)
+  assert.match(appSrc,/const isMandatory=r\.mode==='full'&&r\.mandatory===true/)
+  assert.match(appSrc,/openUpdateModal\(r,\{manual:true\}\)/)
+  const patchScript=fs.readFileSync(join(__dirname,'../scripts/build-patch.js'),'utf8')
+  assert.match(patchScript,/const mandatory=args\.includes\('--mandatory'\)/)
 })
